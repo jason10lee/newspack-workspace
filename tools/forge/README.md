@@ -101,7 +101,8 @@ judgment:
   live tier, navigation passes only within the run's env host, and page
   scripts stay denied. A click on an outbound link can still leave that host.
   The hook does not stop a
-  run's Bash from writing with the Linear key in the workspace `.env`; the
+  run's Bash from writing with the Linear key, wherever autofix reads it from
+(`~/.config/newspack-test-credentials/env`, or the workspace `.env`); the
   spec's open question 5 tracks that. The settings also name their own file in
   `REPRISE_SETTINGS`, which `reprise-team-launch` passes to the review session
   it starts, so the hook covers that session too.
