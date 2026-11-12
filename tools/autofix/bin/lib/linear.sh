@@ -19,11 +19,19 @@ linear_gql() { # opname query [variables-json]
     cat "$AUTOFIX_LINEAR_MOCK_DIR/$op.json" 2>/dev/null || { log "no mock fixture: $op"; return 1; }
     return 0
   fi
-  if [ -z "${LINEAR_API_KEY:-}" ] && [ -f "$WORKSPACE_ROOT/.env" ]; then
-    # Docker-style .env has no shell quoting semantics — extract only this key.
-    LINEAR_API_KEY="$(sed -n 's/^LINEAR_API_KEY=//p' "$WORKSPACE_ROOT/.env" | tail -1)"
-  fi
-  [ -n "${LINEAR_API_KEY:-}" ] || die "LINEAR_API_KEY not set (env or workspace .env; not in mock mode)"
+  # The credentials file comes before the workspace .env because docker compose
+  # loads .env into every container's environment, where any code a reviewed
+  # branch runs could read the key. The .env fallback stays for setups that
+  # have not moved the key yet.
+  local creds="${NEWSPACK_CREDENTIALS_DIR:-${HOME:-}/.config/newspack-test-credentials}/env" src
+  for src in "$creds" "$WORKSPACE_ROOT/.env"; do
+    [ -n "${LINEAR_API_KEY:-}" ] && break
+    # KEY=value lines with no shell quoting semantics: extract only this key.
+    # An unreadable file is skipped rather than left to abort a set -e caller.
+    [ -r "$src" ] || continue
+    LINEAR_API_KEY="$(sed -n 's/^LINEAR_API_KEY=//p' "$src" | tail -1)" || LINEAR_API_KEY=""
+  done
+  [ -n "${LINEAR_API_KEY:-}" ] || die "LINEAR_API_KEY not set (env, $creds, or workspace .env; not in mock mode)"
   require curl; require jq
   local attempt=1 max="${AUTOFIX_MAX_ATTEMPTS:-3}" resp code body payload
   payload="$(jq -n --arg q "$q" --argjson v "$vars" '{query:$q, variables:$v}')"

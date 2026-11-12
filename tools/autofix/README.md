@@ -7,14 +7,16 @@ gates). The full design is in the spec — see **Docs** below.
 
 ## Prerequisites
 
-- `LINEAR_API_KEY` set in the environment, or in the workspace root `.env`
-  (`cp default.env .env` if you don't have one, then add a line
-  `LINEAR_API_KEY=lin_api_...` — docker-env format: one `KEY=value` per
-  line, no quotes, no `export`). A real environment variable takes
-  precedence; only this one key is extracted from `.env` (the file is
-  never sourced as shell, since docker-env values have no shell quoting
-  semantics). Personal keys: linear.app → Settings → Security & access →
-  API keys. Required for any live Linear call; not required when
+- `LINEAR_API_KEY` set in the environment, or as a `LINEAR_API_KEY=lin_api_...`
+  line in `~/.config/newspack-test-credentials/env` (override the directory
+  with `NEWSPACK_CREDENTIALS_DIR`). Keep that directory `0700` and the file
+  `0600`. The file uses one `KEY=value` per line, with no quotes and no
+  `export`; only this one key is extracted, and the file is never sourced as
+  shell. A real environment variable takes precedence. The workspace root
+  `.env` still works as a last fallback, but avoid it: docker compose loads
+  `.env` into every container's environment, where code from any branch an
+  env runs can read it. Personal keys: linear.app → Settings → Security &
+  access → API keys. Required for any live Linear call; not required when
   `AUTOFIX_LINEAR_MOCK_DIR` is set (tests only — see below).
 - `gh auth status` — authenticated GitHub CLI with push access to this repo
   (branch push + draft PR creation + Copilot review request).
