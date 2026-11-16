@@ -9,10 +9,10 @@ gates). The full design is in the spec — see **Docs** below.
 
 - A Linear API key in `~/.config/newspack/secrets/linear_api_key`, holding
   just the key (override the directory with `NEWSPACK_SECRETS_DIR`). Keep that
-  directory `0700` and the file `0600`. It is the directory the Newspack
-  devkit and Team OS skills use for API keys. Store it from a terminal, not
-  through an agent:
-  `(umask 077; read -rs t && printf '%s\n' "$t" > ~/.config/newspack/secrets/linear_api_key)`.
+  directory `0700` and the file `0600`. The Newspack devkit and Team OS
+  skills are moving their Atomic API token to the same directory. Store the
+  key from a terminal, not through an agent:
+  `mkdir -p -m 700 ~/.config/newspack/secrets && (umask 077; read -rs t && printf '%s\n' "$t" > ~/.config/newspack/secrets/linear_api_key)`.
   A `LINEAR_API_KEY` set in the environment takes precedence. Older setups
   still work: a `LINEAR_API_KEY=lin_api_...` line in
   `~/.config/newspack-test-credentials/env` (override with
