@@ -19,10 +19,16 @@ linear_gql() { # opname query [variables-json]
     cat "$AUTOFIX_LINEAR_MOCK_DIR/$op.json" 2>/dev/null || { log "no mock fixture: $op"; return 1; }
     return 0
   fi
-  # The credentials file comes before the workspace .env because docker compose
-  # loads .env into every container's environment, where any code a reviewed
-  # branch runs could read the key. The .env fallback stays for setups that
-  # have not moved the key yet.
+  # The secrets file is the one location the Newspack skills share for API
+  # keys: one file per key, holding only the key. The credentials file and the
+  # workspace .env stay as fallbacks for setups that have not moved the key;
+  # the credentials file comes before .env because docker compose loads .env
+  # into every container's environment, where any code a reviewed branch runs
+  # could read the key.
+  local secret="${NEWSPACK_SECRETS_DIR:-${HOME:-}/.config/newspack/secrets}/linear_api_key"
+  if [ -z "${LINEAR_API_KEY:-}" ] && [ -r "$secret" ]; then
+    LINEAR_API_KEY="$(head -n 1 "$secret" | tr -d '[:space:]')" || LINEAR_API_KEY=""
+  fi
   local creds="${NEWSPACK_CREDENTIALS_DIR:-${HOME:-}/.config/newspack-test-credentials}/env" src
   for src in "$creds" "$WORKSPACE_ROOT/.env"; do
     [ -n "${LINEAR_API_KEY:-}" ] && break
@@ -31,7 +37,7 @@ linear_gql() { # opname query [variables-json]
     [ -r "$src" ] || continue
     LINEAR_API_KEY="$(sed -n 's/^LINEAR_API_KEY=//p' "$src" | tail -1)" || LINEAR_API_KEY=""
   done
-  [ -n "${LINEAR_API_KEY:-}" ] || die "LINEAR_API_KEY not set (env, $creds, or workspace .env; not in mock mode)"
+  [ -n "${LINEAR_API_KEY:-}" ] || die "LINEAR_API_KEY not set (env, $secret, $creds, or workspace .env; not in mock mode)"
   require curl; require jq
   local attempt=1 max="${AUTOFIX_MAX_ATTEMPTS:-3}" resp code body payload
   payload="$(jq -n --arg q "$q" --argjson v "$vars" '{query:$q, variables:$v}')"

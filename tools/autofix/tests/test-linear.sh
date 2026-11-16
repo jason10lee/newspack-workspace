@@ -3,8 +3,9 @@ set -uo pipefail
 cd "$(dirname "$0")" || exit 1; . ./helpers.sh
 MOCK="$(mktemp -d)"; cp fixtures/viewer.json "$MOCK/"
 export AUTOFIX_LINEAR_MOCK_DIR="$MOCK"
-# Never let the operator's real credentials file satisfy a test.
+# Never let the operator's real credentials or secrets file satisfy a test.
 NEWSPACK_CREDENTIALS_DIR="$(mktemp -d)"; export NEWSPACK_CREDENTIALS_DIR
+NEWSPACK_SECRETS_DIR="$(mktemp -d)"; export NEWSPACK_SECRETS_DIR
 . ../bin/lib/common.sh
 . ../bin/lib/linear.sh
 
@@ -58,6 +59,23 @@ for mode in nokey unreadable; do
   assert_contains "$(cat "$CURL_HDRS")" "Authorization: lin_api_from_dotenv" "credentials file ($mode): falls through to .env"
   chmod 600 "$C2/env"
 done
+# secrets file: one key per file; wins over the credentials file and .env
+SEC="$(mktemp -d)"; printf '  lin_api_fake_secretfile \nsecond line\n' > "$SEC/linear_api_key"
+: > "$CURL_HDRS"
+out="$(unset LINEAR_API_KEY AUTOFIX_LINEAR_MOCK_DIR; export AUTOFIX_WORKSPACE_ROOT="$FAKE_WS" NEWSPACK_CREDENTIALS_DIR="$CREDS" NEWSPACK_SECRETS_DIR="$SEC"; export PATH="$STUB:$PATH"; export CURL_HDRS
+  bash -c '. ../bin/lib/common.sh; . ../bin/lib/linear.sh; linear_gql ping "query{}" 2>&1')" && rc=0 || rc=$?
+assert_eq 0 "$rc" "secrets file: live call succeeds"
+assert_eq "Authorization: lin_api_fake_secretfile" "$(head -1 "$CURL_HDRS")" "secrets file: first line, trimmed, wins over credentials file"
+: > "$CURL_HDRS"
+out="$(unset AUTOFIX_LINEAR_MOCK_DIR; export LINEAR_API_KEY=lin_api_fake_envvar AUTOFIX_WORKSPACE_ROOT="$FAKE_WS" NEWSPACK_SECRETS_DIR="$SEC"; export PATH="$STUB:$PATH"; export CURL_HDRS
+  bash -c '. ../bin/lib/common.sh; . ../bin/lib/linear.sh; linear_gql ping "query{}" 2>&1')" && rc=0 || rc=$?
+assert_contains "$(cat "$CURL_HDRS")" "Authorization: lin_api_fake_envvar" "env var wins over secrets file"
+# an empty secrets file falls through to the credentials file
+: > "$SEC/linear_api_key"; : > "$CURL_HDRS"
+out="$(unset LINEAR_API_KEY AUTOFIX_LINEAR_MOCK_DIR; export AUTOFIX_WORKSPACE_ROOT="$FAKE_WS" NEWSPACK_CREDENTIALS_DIR="$CREDS" NEWSPACK_SECRETS_DIR="$SEC"; export PATH="$STUB:$PATH"; export CURL_HDRS
+  bash -c 'set -euo pipefail; . ../bin/lib/common.sh; . ../bin/lib/linear.sh; linear_gql ping "query{}" 2>&1')" && rc=0 || rc=$?
+assert_eq 0 "$rc" "empty secrets file: live call succeeds"
+assert_contains "$(cat "$CURL_HDRS")" "Authorization: lin_api_fake_credsfile" "empty secrets file: falls through to credentials file"
 ( unset LINEAR_API_KEY AUTOFIX_LINEAR_MOCK_DIR
   AUTOFIX_WORKSPACE_ROOT="$(mktemp -d)"; export AUTOFIX_WORKSPACE_ROOT; export PATH="$STUB:$PATH"
   bash -c '. ../bin/lib/common.sh; . ../bin/lib/linear.sh; linear_gql ping "query{}"' ) >/dev/null 2>&1 && rc2=0 || rc2=$?

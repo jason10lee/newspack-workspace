@@ -7,12 +7,17 @@ gates). The full design is in the spec — see **Docs** below.
 
 ## Prerequisites
 
-- `LINEAR_API_KEY` set in the environment, or as a `LINEAR_API_KEY=lin_api_...`
-  line in `~/.config/newspack-test-credentials/env` (override the directory
-  with `NEWSPACK_CREDENTIALS_DIR`). Keep that directory `0700` and the file
-  `0600`. The file uses one `KEY=value` per line, with no quotes and no
-  `export`; only this one key is extracted, and the file is never sourced as
-  shell. A real environment variable takes precedence. The workspace root
+- A Linear API key in `~/.config/newspack/secrets/linear_api_key`, holding
+  just the key (override the directory with `NEWSPACK_SECRETS_DIR`). Keep that
+  directory `0700` and the file `0600`. It is the directory the Newspack
+  devkit and Team OS skills use for API keys. Store it from a terminal, not
+  through an agent:
+  `(umask 077; read -rs t && printf '%s\n' "$t" > ~/.config/newspack/secrets/linear_api_key)`.
+  A `LINEAR_API_KEY` set in the environment takes precedence. Older setups
+  still work: a `LINEAR_API_KEY=lin_api_...` line in
+  `~/.config/newspack-test-credentials/env` (override with
+  `NEWSPACK_CREDENTIALS_DIR`) is read next; only that key is extracted, and the
+  file is never sourced as shell. The workspace root
   `.env` still works as a last fallback, but avoid it: docker compose loads
   `.env` into every container's environment, where code from any branch an
   env runs can read it. Personal keys: linear.app → Settings → Security &
