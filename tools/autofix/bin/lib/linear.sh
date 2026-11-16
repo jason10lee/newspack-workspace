@@ -19,12 +19,11 @@ linear_gql() { # opname query [variables-json]
     cat "$AUTOFIX_LINEAR_MOCK_DIR/$op.json" 2>/dev/null || { log "no mock fixture: $op"; return 1; }
     return 0
   fi
-  # The secrets file holds one key per file, nothing else, in the directory
-  # the devkit and Team OS skills are moving their Atomic API token to. The credentials file and the
-  # workspace .env stay as fallbacks for setups that have not moved the key;
-  # the credentials file comes before .env because docker compose loads .env
-  # into every container's environment, where any code a reviewed branch runs
-  # could read the key.
+  # The secrets directory holds one key per file, nothing else. The
+  # credentials file and the workspace .env stay as fallbacks for setups that
+  # have not moved the key; the credentials file comes before .env because
+  # docker compose loads .env into every container's environment, where any
+  # code a reviewed branch runs could read the key.
   local secret="${NEWSPACK_SECRETS_DIR:-${HOME:-}/.config/newspack/secrets}/linear_api_key"
   if [ -z "${LINEAR_API_KEY:-}" ] && [ -r "$secret" ]; then
     LINEAR_API_KEY="$(head -n 1 "$secret" | tr -d '[:space:]')" || LINEAR_API_KEY=""
