@@ -839,12 +839,19 @@ MIGRATE
         # Re-read domain after potential migration.
         domain=$(domain_for_env "$compose_file")
         site_url=$(env_site_url "$domain" "$https_port")
-        # A converted env's hosts line still points at its old loopback IP.
-        if [[ -n "$https_port" && -n "$domain" ]] && command -v newspack-manage-host >/dev/null 2>&1; then
+        # A converted env's hosts line still points at its old loopback IP, and
+        # the add below skips a domain that is already listed, so remove it here.
+        # Failing loudly beats reporting "ready" for a URL that cannot connect.
+        if [[ -n "$https_port" && -n "$domain" ]]; then
             hosts_ip=$(awk -v d="$domain" '$1 !~ /^#/ && $2 == d { print $1; exit }' /etc/hosts 2>/dev/null)
             if [[ -n "$hosts_ip" && "$hosts_ip" != "$ip" ]]; then
-                sudo newspack-manage-host host-remove "$domain"
-                echo "Removed stale /etc/hosts entry: $hosts_ip $domain"
+                if env_hosts_remove "$domain"; then
+                    echo "Removed stale /etc/hosts entry: $hosts_ip $domain"
+                else
+                    echo "Error: /etc/hosts maps $domain to $hosts_ip, but ports mode publishes on $ip." >&2
+                    echo "Change that line to '$ip $domain', then re-run 'n env up $env_name'." >&2
+                    exit 1
+                fi
             fi
         fi
         # Ensure loopback alias exists (macOS only — Linux routes all 127.x.x.x by default).
@@ -1004,9 +1011,11 @@ MIGRATE
                     # Update site URL if domain changed (e.g., migration from IP to .test).
                     # Read the stored row, not `wp option get`: wp-config.php defines
                     # WP_SITEURL from NEWSPACK_URL, which overrides the option, so the
-                    # option reads back the constant. Once the constant and the row
-                    # disagree, the replace re-runs on every up and appends the port
-                    # again each time (https://x.test:10058:10058).
+                    # option reads back the constant and can disagree with what is
+                    # stored. Comparing the row means a row that already holds the
+                    # port is left alone. It does not stop a portless row from being
+                    # stored in the first place; the NEWSPACK_URL update before the
+                    # install is what does that.
                     db_prefix=$(docker exec "$container_name" wp --allow-root db prefix 2>/dev/null)
                     current_url=$(docker exec "$container_name" wp --allow-root db query \
                         "SELECT option_value FROM ${db_prefix}options WHERE option_name = 'siteurl'" --skip-column-names 2>/dev/null)

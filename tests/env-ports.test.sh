@@ -33,7 +33,8 @@ ok "used slots from IPs, ports and running containers" "$used" "2,3,4,5,"
 ok "next slot skips both modes" "$(env_next_slot "2 3 4 5")" "6"
 ok "next slot fills a gap" "$(env_next_slot "2 4")" "3"
 ok "next slot on empty workspace" "$(env_next_slot "")" "2"
-ok "127.0.0.1 main stack is not slot 1" "$(env_used_slots "$FIX" "127.0.0.1:80->80/tcp" | grep -cx 1)" "0"
+mkdir -p "$FIX/empty"
+ok "main stack's 127.0.0.1 ports are not slots" "$(env_used_slots "$FIX/empty" "127.0.0.1:80->80/tcp, 127.0.0.1:443->443/tcp")" ""
 ok "slot space exhausted fails" "$(env_next_slot "$(seq 2 254 | tr '\n' ' ')" 2>/dev/null; echo "rc=$?")" "rc=1"
 
 # --- env_https_port_for / env_site_url -------------------------------------
