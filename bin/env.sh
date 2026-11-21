@@ -37,6 +37,20 @@ ip_for_env() {
     grep -o '127\.0\.0\.[0-9]*' "$1" | head -1
 }
 
+# Point a ports-mode env's NEWSPACK_URL at <site_url>. wp-config.php derives
+# WP_HOME/WP_SITEURL from it, and init-wp.sh writes it once from WP_DOMAIN with
+# no port. WordPress stores WP_SITEURL as the siteurl row at install, so this
+# must run before `wp core install`; otherwise the row is portless and the next
+# `n env up` search-replaces it into URLs that already carry the port.
+# A no-op until init-wp.sh has written the constant.
+set_ports_newspack_url() {
+    local container="$1" site_url="$2" current
+    current=$(docker exec "$container" wp --allow-root config get NEWSPACK_URL 2>/dev/null) || return 0
+    [[ -n "$current" && "$current" != "$site_url" ]] || return 0
+    docker exec "$container" wp --allow-root config set NEWSPACK_URL "'${site_url}'" --raw --type=constant >/dev/null \
+        && echo "Set NEWSPACK_URL to $site_url"
+}
+
 # Parse a docker-compose volume line for a worktree mount and emit
 # "repo|branch|kind" (kind ∈ monorepo|repos). Handles three shapes:
 #   legacy (pre-monorepo): "- ./worktrees/<repo>/<branch>:/newspack-repos/<repo>"
@@ -974,6 +988,7 @@ MIGRATE
         echo "Waiting for WordPress setup..."
         for i in $(seq 1 20); do
             if docker exec "$container_name" test -f /var/www/html/wp-config.php 2>/dev/null; then
+                [[ -n "$https_port" ]] && set_ports_newspack_url "$container_name" "$site_url"
                 # Check if core tables exist (wp core is-installed returns true even without them).
                 if docker exec "$container_name" wp --allow-root db query "SELECT 1 FROM wp_options LIMIT 1" 2>/dev/null | grep -q 1; then
                     echo "WordPress already installed."
@@ -1013,15 +1028,9 @@ MIGRATE
             fi
             sleep 3
         done
-        # wp-config.php derives WP_HOME/WP_SITEURL from NEWSPACK_URL, which
-        # init-wp.sh writes once from WP_DOMAIN with no port. A ports-mode env
-        # (new or converted) needs the port in it, or WordPress redirects every
-        # request to the portless URL.
-        if [[ -n "$https_port" ]] && docker exec "$container_name" test -f /var/www/html/wp-config.php 2>/dev/null \
-           && [[ "$(docker exec "$container_name" wp --allow-root config get NEWSPACK_URL 2>/dev/null)" != "$site_url" ]]; then
-            docker exec "$container_name" wp --allow-root config set NEWSPACK_URL "'${site_url}'" --raw --type=constant >/dev/null \
-                && echo "Set NEWSPACK_URL to $site_url"
-        fi
+        # Again after the loop: on a fresh env the install can run before
+        # init-wp.sh has written NEWSPACK_URL, which it then writes portless.
+        [[ -n "$https_port" ]] && set_ports_newspack_url "$container_name" "$site_url"
         if ! docker exec "$container_name" wp --allow-root core is-installed 2>/dev/null; then
             echo "Warning: WordPress may not be fully installed. Run 'n env up $env_name' to retry."
         elif docker exec "$container_name" test -f /var/www/html/wp-config.php 2>/dev/null; then
