@@ -42,7 +42,6 @@ ip_for_env() {
 # no port. WordPress stores WP_SITEURL as the siteurl row at install, so this
 # must run before `wp core install`; otherwise the row is portless and the next
 # `n env up` search-replaces it into URLs that already carry the port.
-# A no-op until init-wp.sh has written the constant.
 set_ports_newspack_url() {
     local container="$1" site_url="$2" current
     current=$(docker exec "$container" wp --allow-root config get NEWSPACK_URL 2>/dev/null) || return 0
@@ -988,7 +987,17 @@ MIGRATE
         echo "Waiting for WordPress setup..."
         for i in $(seq 1 20); do
             if docker exec "$container_name" test -f /var/www/html/wp-config.php 2>/dev/null; then
-                [[ -n "$https_port" ]] && set_ports_newspack_url "$container_name" "$site_url"
+                if [[ -n "$https_port" ]]; then
+                    # init-wp.sh is still editing wp-config.php until its last
+                    # write, JETPACK_DOCKER_ENV, lands. Setting NEWSPACK_URL
+                    # earlier races those edits, and installing earlier can store
+                    # the portless URL init-wp.sh writes.
+                    if ! docker exec "$container_name" grep -q JETPACK_DOCKER_ENV /var/www/html/wp-config.php 2>/dev/null; then
+                        sleep 3
+                        continue
+                    fi
+                    set_ports_newspack_url "$container_name" "$site_url"
+                fi
                 # Check if core tables exist (wp core is-installed returns true even without them).
                 if docker exec "$container_name" wp --allow-root db query "SELECT 1 FROM wp_options LIMIT 1" 2>/dev/null | grep -q 1; then
                     echo "WordPress already installed."
@@ -1028,9 +1037,6 @@ MIGRATE
             fi
             sleep 3
         done
-        # Again after the loop: on a fresh env the install can run before
-        # init-wp.sh has written NEWSPACK_URL, which it then writes portless.
-        [[ -n "$https_port" ]] && set_ports_newspack_url "$container_name" "$site_url"
         if ! docker exec "$container_name" wp --allow-root core is-installed 2>/dev/null; then
             echo "Warning: WordPress may not be fully installed. Run 'n env up $env_name' to retry."
         elif docker exec "$container_name" test -f /var/www/html/wp-config.php 2>/dev/null; then
