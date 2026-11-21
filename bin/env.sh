@@ -495,9 +495,6 @@ case $1 in
                     ;;
             esac
         done
-        # Pick the slot before creating worktrees: exhausting the slot space
-        # must not leave worktrees behind for an env that was never created.
-        slot=$(next_env_slot) || exit 1
         # All args validated -- now create the recorded worktrees. If a creation
         # fails mid-batch, roll back the ones made in this run (worktree dir +
         # registration only; branches are left alone) so we don't leave orphans.
@@ -532,6 +529,14 @@ case $1 in
                 created_wtdirs+=("$wt_c")
             fi
         done
+        # Picked after the worktrees (whose pnpm install can take minutes) and
+        # just before the compose file that claims the slot is written, so two
+        # concurrent creates are unlikely to pick the same one. If none is free,
+        # remove the worktrees this run created.
+        if ! slot=$(next_env_slot); then
+            wt_rollback
+            exit 1
+        fi
         https_port=""
         if [[ "$ports_mode" == true ]]; then
             ip="127.0.0.1"
@@ -1027,7 +1032,7 @@ MIGRATE
                     current_url=$(docker exec "$container_name" wp --allow-root db query \
                         "SELECT option_value FROM ${db_prefix}options WHERE option_name = 'siteurl'" --skip-column-names 2>/dev/null)
                     if [[ -z "$db_prefix" || -z "$current_url" ]]; then
-                        echo "Warning: could not read the stored siteurl, so the site URL was not checked against $site_url. If the site redirects to the wrong URL, run: docker exec $container_name wp --allow-root search-replace <old-url> $site_url --skip-columns=guid" >&2
+                        echo "Warning: could not read the stored siteurl, so stored URLs were not checked against $site_url. Re-run 'n env up $env_name' once the database is readable; it rewrites them then. (A plain wp search-replace can double a port already in the content.)" >&2
                     elif [[ "$current_url" != "$site_url" ]]; then
                         # Anchored (env_url_regex): the new URL can extend the old
                         # one, and a plain replace would double a port already

@@ -97,9 +97,11 @@ env_compose_to_ports() {
 # A PCRE pattern (for `wp search-replace --regex`) matching <url> only where it
 # ends: not followed by more host, port or label characters. A plain replace of
 # https://x.test with https://x.test:10058 would also hit https://x.test:10058
-# (doubling the port) and https://x.test.example.
+# (doubling the port) and https://x.test.example. A period is allowed after the
+# URL only when no label character follows it, so a URL ending a sentence
+# ("... is: https://x.test.") is still rewritten.
 env_url_regex() {
     local escaped
     escaped=$(printf '%s' "$1" | sed 's/[][\.^$*+?(){}|#/-]/\\&/g')
-    printf '%s(?![\\w.:-])\n' "$escaped"
+    printf '%s(?![\\w:-]|\\.[\\w-])\n' "$escaped"
 }

@@ -85,6 +85,8 @@ ok "replaces the URL before a quote" "$(sub '"https://x.test"')" '"NEW"'
 ok "leaves a URL that already has a port" "$(sub 'https://x.test:10058/')" "https://x.test:10058/"
 ok "leaves a longer host" "$(sub 'https://x.test.example/')" "https://x.test.example/"
 ok "leaves a longer label" "$(sub 'https://x.testing/')" "https://x.testing/"
+ok "replaces the URL before a sentence-ending period" "$(sub 'address is: https://x.test.')" "address is: NEW."
+ok "replaces the URL before a period and space" "$(sub 'see https://x.test. Next')" "see NEW. Next"
 ok "dot in the old URL is literal" "$(sub 'https://xxtest/')" "https://xxtest/"
 re2=$(env_url_regex "https://x.test:10058")
 ok "old URL with a port stops at the port's end" "$(printf '%s' 'https://x.test:100581 https://x.test:10058/' | perl -pe "s#$re2#NEW#g")" "https://x.test:100581 NEW/"
