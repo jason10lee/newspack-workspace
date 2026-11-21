@@ -75,17 +75,31 @@ env_site_url() {
 # lines become one HTTPS line on 127.0.0.1, and the port is recorded in the
 # environment so later commands can read it. HTTP is not published: the site
 # URL is HTTPS, and envs still reach each other on port 80 over newspack_envs.
-# A file already in ports mode is left alone.
+# A file already in ports mode is left alone. A file whose ports block is not
+# the generated shape (hand-edited) is left unchanged and returns 1: rewriting
+# part of it would record a port the container does not publish.
 env_compose_to_ports() {
     local file="$1" port="$2"
     grep -q 'NEWSPACK_ENV_HTTPS_PORT=' "$file" && return 0
     awk -v port="$port" '
-        /^      - "127\.0\.0\.[0-9]+:80:80"$/ { next }
+        /^      - "127\.0\.0\.[0-9]+:80:80"$/ { n80++; next }
         /^      - "127\.0\.0\.[0-9]+:443:443"$/ {
+            n443++
             print "      - \"127.0.0.1:" port ":" port "\""
             next
         }
         { print }
-        /^      - HOST_PORT=/ { print "      - NEWSPACK_ENV_HTTPS_PORT=" port }
-    ' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
+        /^      - HOST_PORT=/ { nhost++; print "      - NEWSPACK_ENV_HTTPS_PORT=" port }
+        END { exit !(n443 == 1 && n80 <= 1 && nhost == 1) }
+    ' "$file" > "$file.tmp" && mv "$file.tmp" "$file" || { rm -f "$file.tmp"; return 1; }
+}
+
+# A PCRE pattern (for `wp search-replace --regex`) matching <url> only where it
+# ends: not followed by more host, port or label characters. A plain replace of
+# https://x.test with https://x.test:10058 would also hit https://x.test:10058
+# (doubling the port) and https://x.test.example.
+env_url_regex() {
+    local escaped
+    escaped=$(printf '%s' "$1" | sed 's/[][\.^$*+?(){}|#/-]/\\&/g')
+    printf '%s(?![\\w.:-])\n' "$escaped"
 }

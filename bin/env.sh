@@ -495,6 +495,9 @@ case $1 in
                     ;;
             esac
         done
+        # Pick the slot before creating worktrees: exhausting the slot space
+        # must not leave worktrees behind for an env that was never created.
+        slot=$(next_env_slot) || exit 1
         # All args validated -- now create the recorded worktrees. If a creation
         # fails mid-batch, roll back the ones made in this run (worktree dir +
         # registration only; branches are left alone) so we don't leave orphans.
@@ -529,7 +532,6 @@ case $1 in
                 created_wtdirs+=("$wt_c")
             fi
         done
-        slot=$(next_env_slot) || exit 1
         https_port=""
         if [[ "$ports_mode" == true ]]; then
             ip="127.0.0.1"
@@ -822,14 +824,19 @@ MIGRATE
         # --- Conversion to ports mode (--ports), one-way ---
         # Keeps the env's slot: 127.0.0.58 becomes 127.0.0.1:10058.
         if [[ "$convert_ports" == true && -z "$(env_https_port_for "$compose_file")" ]]; then
+            # WordPress multisite does not support a site URL with a port, so
+            # a converted multisite env could not be reached.
+            if grep -Eq "define\( *'MULTISITE', *true *\)" "$NABSPATH/envs/${env_name}/html/wp-config.php" 2>/dev/null; then
+                echo "Error: $env_name is a multisite install, and WordPress multisite does not support a port in the site URL. --ports cannot convert it." >&2
+                exit 1
+            fi
             if [[ "$ip" =~ ^127\.0\.0\.([0-9]+)$ && "${BASH_REMATCH[1]}" -ge 2 ]]; then
                 slot="${BASH_REMATCH[1]}"
             else
                 slot=$(next_env_slot) || exit 1
             fi
-            env_compose_to_ports "$compose_file" "$((ENV_PORT_BASE + slot))"
-            if [[ -z "$(env_https_port_for "$compose_file")" ]]; then
-                echo "Error: could not convert $compose_file to ports mode (unexpected ports: block). Recreate the env with --ports." >&2
+            if ! env_compose_to_ports "$compose_file" "$((ENV_PORT_BASE + slot))"; then
+                echo "Error: could not convert $compose_file to ports mode: its ports: block is not the generated shape, so it was left unchanged. Recreate the env with --ports." >&2
                 exit 1
             fi
             echo "Converted $env_name to ports mode: https port $((ENV_PORT_BASE + slot)) on 127.0.0.1"
@@ -1019,8 +1026,14 @@ MIGRATE
                     db_prefix=$(docker exec "$container_name" wp --allow-root db prefix 2>/dev/null)
                     current_url=$(docker exec "$container_name" wp --allow-root db query \
                         "SELECT option_value FROM ${db_prefix}options WHERE option_name = 'siteurl'" --skip-column-names 2>/dev/null)
-                    if [[ -n "$current_url" && "$current_url" != "$site_url" ]]; then
-                        docker exec "$container_name" wp --allow-root search-replace "$current_url" "$site_url" --skip-columns=guid --quiet 2>/dev/null
+                    if [[ -z "$db_prefix" || -z "$current_url" ]]; then
+                        echo "Warning: could not read the stored siteurl, so the site URL was not checked against $site_url. If the site redirects to the wrong URL, run: docker exec $container_name wp --allow-root search-replace <old-url> $site_url --skip-columns=guid" >&2
+                    elif [[ "$current_url" != "$site_url" ]]; then
+                        # Anchored (env_url_regex): the new URL can extend the old
+                        # one, and a plain replace would double a port already
+                        # present anywhere in the content.
+                        docker exec "$container_name" wp --allow-root search-replace "$(env_url_regex "$current_url")" "$site_url" \
+                            --regex --regex-delimiter='#' --skip-columns=guid --quiet 2>/dev/null
                         docker exec "$container_name" wp --allow-root cache flush 2>/dev/null
                         echo "Updated site URL: $current_url -> $site_url"
                     fi

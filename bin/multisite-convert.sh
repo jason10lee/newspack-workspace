@@ -9,6 +9,13 @@ if ! $(wp --allow-root core is-installed); then
 	exit 1;
 fi
 
+# A ports-mode env's site URL carries a port (bin/env-ports.sh), which
+# WordPress multisite does not support.
+if [ -n "${NEWSPACK_ENV_HTTPS_PORT:-}" ]; then
+	echo "This env publishes on port ${NEWSPACK_ENV_HTTPS_PORT} (--ports), and WordPress multisite does not support a port in the site URL. Use a per-IP env for multisite." >&2
+	exit 1
+fi
+
 # Do the conversion, requires WP installed
 wp --allow-root core multisite-convert
 

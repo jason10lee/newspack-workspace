@@ -64,6 +64,31 @@ env_compose_to_ports "$FIX/docker-compose.env-conv.yml" 10058
 ok "conversion is idempotent" "$(cat "$FIX/docker-compose.env-conv.yml")" "$before"
 ok "slot of a converted env stays used" "$(env_used_slots "$FIX" "" | grep -cx 58)" "1"
 
+# A hand-edited ports block is refused whole, never half-converted.
+cat > "$FIX/docker-compose.env-hand.yml" <<'EOF'
+    ports:
+      - 127.0.0.60:443:443
+    environment:
+      - HOST_PORT=80
+EOF
+before=$(cat "$FIX/docker-compose.env-hand.yml")
+env_compose_to_ports "$FIX/docker-compose.env-hand.yml" 10060; rc=$?
+ok "unexpected ports block is refused" "$rc" "1"
+ok "refused file is unchanged" "$(cat "$FIX/docker-compose.env-hand.yml")" "$before"
+
+# --- env_url_regex (WP-CLI search-replace --regex, PCRE) --------------------
+re=$(env_url_regex "https://x.test")
+sub(){ printf '%s' "$1" | perl -pe "s#$re#NEW#g"; }
+ok "replaces the URL before a path" "$(sub 'a https://x.test/p b')" "a NEW/p b"
+ok "replaces the URL at the end" "$(sub 'https://x.test')" "NEW"
+ok "replaces the URL before a quote" "$(sub '"https://x.test"')" '"NEW"'
+ok "leaves a URL that already has a port" "$(sub 'https://x.test:10058/')" "https://x.test:10058/"
+ok "leaves a longer host" "$(sub 'https://x.test.example/')" "https://x.test.example/"
+ok "leaves a longer label" "$(sub 'https://x.testing/')" "https://x.testing/"
+ok "dot in the old URL is literal" "$(sub 'https://xxtest/')" "https://xxtest/"
+re2=$(env_url_regex "https://x.test:10058")
+ok "old URL with a port stops at the port's end" "$(printf '%s' 'https://x.test:100581 https://x.test:10058/' | perl -pe "s#$re2#NEW#g")" "https://x.test:100581 NEW/"
+
 echo ""
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
