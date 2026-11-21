@@ -4,6 +4,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/repos.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/ssl-trust.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/env-hosts.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/env-ports.sh"
 
 # Sanitize env name for use as a database name (replace dashes with underscores).
 db_name_for_env() {
@@ -17,28 +18,13 @@ test_db_name_for_env() {
     echo "wp_tests_$(echo "$1" | tr '-' '_')"
 }
 
-# Find the next available loopback IP (127.0.0.2+).
-# Checks both compose files and running containers to avoid conflicts.
-next_loopback_ip() {
-    used_ips=""
-    for f in "$NABSPATH"/docker-compose.env-*.yml; do
-        [[ -f "$f" ]] || continue
-        ip=$(grep -o '127\.0\.0\.[0-9]*' "$f" | head -1)
-        [[ -n "$ip" ]] && used_ips="$used_ips $ip"
-    done
-    # Also check IPs bound by running containers (covers stale/recreated envs).
-    for ip in $(docker ps --format '{{.Ports}}' 2>/dev/null | grep -o '127\.0\.0\.[0-9]*' | sort -u); do
-        used_ips="$used_ips $ip"
-    done
-    octet=2
-    while echo "$used_ips" | grep -qw "127\\.0\\.0\\.$octet"; do
-        octet=$((octet + 1))
-    done
-    if [[ "$octet" -gt 254 ]]; then
-        echo "Error: no available loopback IPs (127.0.0.2-254 exhausted)" >&2
-        exit 1
-    fi
-    echo "127.0.0.$octet"
+# Find the next free env slot (2-254), shared by per-IP envs (127.0.0.N) and
+# ports-mode envs (127.0.0.1:10000+N). Checks both compose files and running
+# containers to avoid conflicts.
+next_env_slot() {
+    local used
+    used=$(env_used_slots "$NABSPATH" "$(docker ps --format '{{.Ports}}' 2>/dev/null)")
+    env_next_slot "$used" || exit 1
 }
 
 # Read domain from a compose file's WP_DOMAIN env var.
@@ -373,7 +359,7 @@ case $1 in
     create)
         env_name="$2"
         if [[ -z "$env_name" ]] || is_help_arg "$env_name"; then
-            env_usage "$env_name" "Usage: n env create <name> --worktree <repo>:<branch> [--worktree ...] [--domain <domain>] [--isolated-db] [--up]"
+            env_usage "$env_name" "Usage: n env create <name> --worktree <repo>:<branch> [--worktree ...] [--domain <domain>] [--isolated-db] [--ports] [--up]" "" "  --ports  Publish HTTPS on 127.0.0.1:<10000+slot> instead of the env's own loopback IP (for Colima/Lima; see bin/env-ports.sh)."
         fi
         validate_new_env_name "$env_name"
         # Reject names that would collide after dash/dot/underscore normalization.
@@ -403,6 +389,7 @@ case $1 in
         domain=""
         auto_up=false
         isolated_db=false
+        ports_mode=false
         while [[ $# -gt 0 ]]; do
             case $1 in
                 --worktree)
@@ -485,6 +472,10 @@ case $1 in
                     isolated_db=true
                     shift
                     ;;
+                --ports)
+                    ports_mode=true
+                    shift
+                    ;;
                 *)
                     echo "Unknown option: $1"
                     exit 1
@@ -525,7 +516,20 @@ case $1 in
                 created_wtdirs+=("$wt_c")
             fi
         done
-        ip=$(next_loopback_ip)
+        slot=$(next_env_slot) || exit 1
+        https_port=""
+        if [[ "$ports_mode" == true ]]; then
+            ip="127.0.0.1"
+            https_port=$((ENV_PORT_BASE + slot))
+            publish_lines="      - \"${ip}:${https_port}:${https_port}\""
+            port_env_line="      - NEWSPACK_ENV_HTTPS_PORT=${https_port}
+"
+        else
+            ip="127.0.0.${slot}"
+            publish_lines="      - \"${ip}:80:80\"
+      - \"${ip}:443:443\""
+            port_env_line=""
+        fi
         if [[ -z "$domain" ]]; then
             domain="${env_name}.test"
         fi
@@ -608,14 +612,13 @@ ${worktree_volumes}      - ./envs/${env_name}/html:/var/www/html
       - ./additional-sites-html:/var/www/additional-sites-html
       - ./snapshots:/snapshots
     ports:
-      - "${ip}:80:80"
-      - "${ip}:443:443"
+${publish_lines}
     env_file:
       - default.env
       - .env
     environment:
       - HOST_PORT=80
-${mysql_host_line}      - MYSQL_DATABASE=${db_name}
+${port_env_line}${mysql_host_line}      - MYSQL_DATABASE=${db_name}
       - WP_CACHE_KEY_SALT=env_${env_name}_
       - WP_DOMAIN=${domain}
       - APACHE_RUN_USER=\${USE_CUSTOM_APACHE_USER:-www-data}
@@ -639,9 +642,9 @@ networks:
   newspack_envs:
     external: true
 YAML
-        echo "Created $compose_file (db: $db_name, domain: $domain, ip: $ip${suffix_log})"
+        echo "Created $compose_file (db: $db_name, domain: $domain, ip: $ip${https_port:+, port: $https_port}${suffix_log})"
         # Check networking prerequisites (macOS only — Linux routes all 127.x.x.x by default).
-        if [[ "$(uname)" == "Darwin" ]] && ! lo0_alias_exists "$ip"; then
+        if [[ "$(uname)" == "Darwin" && "$ip" != "127.0.0.1" ]] && ! lo0_alias_exists "$ip"; then
             warn_if_manage_host_stale
             if command -v newspack-manage-host >/dev/null 2>&1; then
                 sudo newspack-manage-host alias-add "$ip"
@@ -682,7 +685,7 @@ YAML
     up)
         env_name="$2"
         if [[ -z "$env_name" ]] || is_help_arg "$env_name"; then
-            env_usage "$env_name" "Usage: n env up <name> [--build-worktrees]" "       n env up --all [--build-worktrees]" "" "  --build-worktrees  Build each worktree unit in the env (no install; ~40-70s per unit). --build is an alias."
+            env_usage "$env_name" "Usage: n env up <name> [--build-worktrees] [--ports]" "       n env up --all [--build-worktrees] [--ports]" "" "  --ports  Convert the env to ports mode: HTTPS on 127.0.0.1:<10000+slot>, keeping its slot number. One-way; the URL gains the port." "  --build-worktrees  Build each worktree unit in the env (no install; ~40-70s per unit). --build is an alias."
         fi
         # --all: start all existing environments.
         if [[ "$env_name" == "--all" ]]; then
@@ -711,9 +714,11 @@ YAML
         validate_env_name "$env_name"
         shift 2
         auto_build=false
+        convert_ports=false
         while [[ $# -gt 0 ]]; do
             case $1 in
                 --build-worktrees|--build) auto_build=true; shift ;;
+                --ports) convert_ports=true; shift ;;
                 *) echo "Unknown option: $1"; exit 1 ;;
             esac
         done
@@ -801,8 +806,34 @@ MIGRATE
             awk '{ if ($0 == "    platform: linux/arm64") print "    platform: ${NEWSPACK_DOCKER_PLATFORM:-linux/arm64}"; else print }' "$compose_file" > "${compose_file}.tmp" && mv "${compose_file}.tmp" "$compose_file"
             echo "Migrated $env_name: platform now follows NEWSPACK_DOCKER_PLATFORM"
         fi
+        # --- Conversion to ports mode (--ports), one-way ---
+        # Keeps the env's slot: 127.0.0.58 becomes 127.0.0.1:10058.
+        if [[ "$convert_ports" == true && -z "$(env_https_port_for "$compose_file")" ]]; then
+            if [[ "$ip" =~ ^127\.0\.0\.([0-9]+)$ && "${BASH_REMATCH[1]}" -ge 2 ]]; then
+                slot="${BASH_REMATCH[1]}"
+            else
+                slot=$(next_env_slot) || exit 1
+            fi
+            env_compose_to_ports "$compose_file" "$((ENV_PORT_BASE + slot))"
+            if [[ -z "$(env_https_port_for "$compose_file")" ]]; then
+                echo "Error: could not convert $compose_file to ports mode (unexpected ports: block). Recreate the env with --ports." >&2
+                exit 1
+            fi
+            echo "Converted $env_name to ports mode: https port $((ENV_PORT_BASE + slot)) on 127.0.0.1"
+            ip=$(ip_for_env "$compose_file")
+        fi
+        https_port=$(env_https_port_for "$compose_file")
         # Re-read domain after potential migration.
         domain=$(domain_for_env "$compose_file")
+        site_url=$(env_site_url "$domain" "$https_port")
+        # A converted env's hosts line still points at its old loopback IP.
+        if [[ -n "$https_port" && -n "$domain" ]] && command -v newspack-manage-host >/dev/null 2>&1; then
+            hosts_ip=$(awk -v d="$domain" '$1 !~ /^#/ && $2 == d { print $1; exit }' /etc/hosts 2>/dev/null)
+            if [[ -n "$hosts_ip" && "$hosts_ip" != "$ip" ]]; then
+                sudo newspack-manage-host host-remove "$domain"
+                echo "Removed stale /etc/hosts entry: $hosts_ip $domain"
+            fi
+        fi
         # Ensure loopback alias exists (macOS only — Linux routes all 127.x.x.x by default).
         if [[ "$(uname)" == "Darwin" && -n "$ip" && "$ip" != "127.0.0.1" ]] && ! lo0_alias_exists "$ip"; then
             if command -v newspack-manage-host >/dev/null 2>&1; then
@@ -916,6 +947,13 @@ MIGRATE
             -e 's|SSLCertificateFile .*|SSLCertificateFile /etc/ssl/certs/${domain}.pem|' \
             -e 's|SSLCertificateKeyFile .*|SSLCertificateKeyFile /etc/ssl/certs/${domain}-key.pem|' \
             /etc/apache2/sites-available/000-default.conf"
+        # Ports mode: the site URL carries the published port, and other envs
+        # reach this one at that URL over newspack_envs, so Apache must answer
+        # TLS on it inside the container too, not only on 443.
+        if [[ -n "$https_port" ]]; then
+            docker exec "$container_name" bash -c "grep -qx 'Listen ${https_port}' /etc/apache2/ports.conf || echo 'Listen ${https_port}' >> /etc/apache2/ports.conf; \
+                sed -i 's|^<VirtualHost \*:443>|<VirtualHost *:443 *:${https_port}>|' /etc/apache2/sites-available/000-default.conf"
+        fi
         # Provision Composer vendor/ for the migrated monorepo plugins and themes,
         # so plugin activation doesn't fatal on a missing vendor/autoload.php (the
         # foundation-smoke failure mode). Idempotent; skips projects whose vendor/
@@ -940,18 +978,25 @@ MIGRATE
                 if docker exec "$container_name" wp --allow-root db query "SELECT 1 FROM wp_options LIMIT 1" 2>/dev/null | grep -q 1; then
                     echo "WordPress already installed."
                     # Update site URL if domain changed (e.g., migration from IP to .test).
-                    current_url=$(docker exec "$container_name" wp --allow-root option get siteurl 2>/dev/null)
-                    if [[ -n "$current_url" && "$current_url" != "https://${domain}" ]]; then
-                        docker exec "$container_name" wp --allow-root search-replace "$current_url" "https://${domain}" --skip-columns=guid --quiet 2>/dev/null
+                    # Read the stored row, not `wp option get`: wp-config.php defines
+                    # WP_SITEURL from NEWSPACK_URL, which overrides the option, so the
+                    # option reads back the constant. Once the constant and the row
+                    # disagree, the replace re-runs on every up and appends the port
+                    # again each time (https://x.test:10058:10058).
+                    db_prefix=$(docker exec "$container_name" wp --allow-root db prefix 2>/dev/null)
+                    current_url=$(docker exec "$container_name" wp --allow-root db query \
+                        "SELECT option_value FROM ${db_prefix}options WHERE option_name = 'siteurl'" --skip-column-names 2>/dev/null)
+                    if [[ -n "$current_url" && "$current_url" != "$site_url" ]]; then
+                        docker exec "$container_name" wp --allow-root search-replace "$current_url" "$site_url" --skip-columns=guid --quiet 2>/dev/null
                         docker exec "$container_name" wp --allow-root cache flush 2>/dev/null
-                        echo "Updated site URL: $current_url -> https://${domain}"
+                        echo "Updated site URL: $current_url -> $site_url"
                     fi
                     break
                 fi
                 echo "Installing WordPress..."
                 docker exec "$container_name" wp --allow-root cache flush 2>/dev/null
                 docker exec "$container_name" wp --allow-root core install \
-                    --url="https://${domain}" \
+                    --url="$site_url" \
                     --title="${WP_TITLE:-Newspack}" \
                     --admin_user="${WP_ADMIN_USER:-admin}" \
                     --admin_password="${WP_ADMIN_PASSWORD:-password}" \
@@ -968,6 +1013,15 @@ MIGRATE
             fi
             sleep 3
         done
+        # wp-config.php derives WP_HOME/WP_SITEURL from NEWSPACK_URL, which
+        # init-wp.sh writes once from WP_DOMAIN with no port. A ports-mode env
+        # (new or converted) needs the port in it, or WordPress redirects every
+        # request to the portless URL.
+        if [[ -n "$https_port" ]] && docker exec "$container_name" test -f /var/www/html/wp-config.php 2>/dev/null \
+           && [[ "$(docker exec "$container_name" wp --allow-root config get NEWSPACK_URL 2>/dev/null)" != "$site_url" ]]; then
+            docker exec "$container_name" wp --allow-root config set NEWSPACK_URL "'${site_url}'" --raw --type=constant >/dev/null \
+                && echo "Set NEWSPACK_URL to $site_url"
+        fi
         if ! docker exec "$container_name" wp --allow-root core is-installed 2>/dev/null; then
             echo "Warning: WordPress may not be fully installed. Run 'n env up $env_name' to retry."
         elif docker exec "$container_name" test -f /var/www/html/wp-config.php 2>/dev/null; then
@@ -1007,7 +1061,7 @@ MIGRATE
         if [[ "$auto_build" == true ]]; then
             build_env_worktrees "$container_name" "$compose_file" || exit 1
         fi
-        echo "Environment '$env_name' is ready at https://${domain}/"
+        echo "Environment '$env_name' is ready at ${site_url}/"
         ;;
     down)
         env_name="$2"
@@ -1178,6 +1232,7 @@ MIGRATE
             name=$(basename "$f" | sed 's/docker-compose\.env-//' | sed 's/\.yml//')
             container_name=$(echo "newspack_env_${name}" | tr '-' '_')
             domain=$(domain_for_env "$f")
+            site_url=$(env_site_url "$domain" "$(env_https_port_for "$f")")
             isolated_marker=""
             db_kind="shared"
             if [[ -n "$(sidecar_service_for_env "$f")" ]]; then
@@ -1204,9 +1259,9 @@ MIGRATE
                 worktrees="${worktrees}${repo}:${branch}"
             done < <(each_worktree_in_env "$f")
             if [[ "$porcelain" == true ]]; then
-                printf '%s\t%s\thttps://%s/\t%s\t%s\n' "$name" "$status" "$domain" "$worktrees" "$db_kind"
+                printf '%s\t%s\t%s/\t%s\t%s\n' "$name" "$status" "$site_url" "$worktrees" "$db_kind"
             else
-                echo "  $name ($status) https://${domain}/${isolated_marker}"
+                echo "  $name ($status) ${site_url}/${isolated_marker}"
                 for wl in "${worktree_lines[@]}"; do
                     IFS='|' read -r nm br lbl <<< "$wl"
                     echo "    └ $nm ($br)$lbl"
@@ -1253,13 +1308,14 @@ MIGRATE
                     name="${envs[$i]}"
                     container_name=$(echo "newspack_env_${name}" | tr '-' '_')
                     domain=$(domain_for_env "$NABSPATH/docker-compose.env-${name}.yml")
+                    site_url=$(env_site_url "$domain" "$(env_https_port_for "$NABSPATH/docker-compose.env-${name}.yml")")
                     status="stopped"
                     docker inspect -f '{{.State.Status}}' "$container_name" >/dev/null 2>&1 && \
                         status=$(docker inspect -f '{{.State.Status}}' "$container_name" 2>/dev/null)
                     if [[ "${keep_flags[$i]}" == true ]]; then
-                        echo "  $((i+1)). [KEEP]    $name ($status) https://${domain}/"
+                        echo "  $((i+1)). [KEEP]    $name ($status) ${site_url}/"
                     else
-                        echo "  $((i+1)). [REMOVE]  $name ($status) https://${domain}/"
+                        echo "  $((i+1)). [REMOVE]  $name ($status) ${site_url}/"
                     fi
                 done
                 echo ""

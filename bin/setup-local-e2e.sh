@@ -33,6 +33,7 @@
 # built assets are (re)built.
 
 source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/env-ports.sh"
 
 # Plugins the e2e suite needs, checked out on the target branch as worktrees.
 E2E_PLUGINS=(
@@ -222,13 +223,14 @@ docker cp "$e2e_plugin_src" "${container_name}:/var/www/html/wp-content/plugins/
 #    (e.g. Stripe credentials) already present.
 log_info "Configuring $e2e_repo/.env..."
 touch "$e2e_repo/.env"
-upsert_env_var "SITE_URL" "https://${domain}" "$e2e_repo/.env"
+site_url=$(env_site_url "$domain" "$(env_https_port_for "$compose_file")")
+upsert_env_var "SITE_URL" "$site_url" "$e2e_repo/.env"
 upsert_env_var "ADMIN_USER" "admin" "$e2e_repo/.env"
 upsert_env_var "ADMIN_PASSWORD" "password" "$e2e_repo/.env"
 
 echo ""
-log_success "Local e2e environment '$env_name' is ready at https://${domain}/"
-log_success "$e2e_repo/.env is configured (SITE_URL=https://${domain})."
+log_success "Local e2e environment '$env_name' is ready at ${site_url}/"
+log_success "$e2e_repo/.env is configured (SITE_URL=${site_url})."
 echo ""
 echo "Run the suite against it (its setup projects provision the site each run):"
 echo "  cd $e2e_repo"
