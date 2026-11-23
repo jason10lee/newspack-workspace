@@ -7,10 +7,17 @@ require jq
 require git
 LEDGER="$BIN/ledger.sh"
 
-cmd="${1:?usage: env.sh create <run_id> <repo> [-- <setup flags>] | destroy <run_id> [--waive-push-check]}"
+cmd="${1:?usage: env.sh create <run_id> <repo> [-- <setup flags>] | tester <run_id> [<login>] | destroy <run_id> [--waive-push-check]}"
 run_id="${2:?run id}"; shift 2
 
 hex4() { printf '%s' "$run_id" | awk -F- '{print $NF}'; }
+container_of() { printf 'newspack_env_%s' "$(printf '%s' "$1" | tr '-' '_')"; }
+# wp_in <name> <args...> — WP-CLI in the env's container. The arguments reach
+# wp as positional parameters, so none of them is re-parsed by a shell.
+wp_in() {
+  local c; c="$(container_of "$1")"; shift
+  docker exec "$c" sh -c 'cd /var/www/html && wp "$@" --allow-root' sh "$@"
+}
 
 # branch_on_remote <wt> <branch> — is the branch tip safe on GitHub? The branch
 # ref is the usual answer, but a squash merge deletes it, which made every merged
@@ -57,7 +64,11 @@ case "$cmd" in
     base="$(profile_base "$run_id" "$WORKSPACE_ROOT")"
     git -C "$WORKSPACE_ROOT" rev-parse -q --verify "refs/heads/$branch" >/dev/null 2>&1 \
       || git -C "$WORKSPACE_ROOT" branch "$branch" "$base"
-    n env create "$name" --worktree "$repo:$branch" || die "n env create failed (attempt $((attempts+1)))"
+    # Ports mode: under Colima (Lima) every 127.0.0.N:443 is forwarded through
+    # one wildcard listener to whichever container holds 127.0.0.1:443, so a
+    # per-IP env is answered by the main site. Ports mode publishes the env on
+    # 127.0.0.1:<10000+slot>, which works under Docker Desktop too.
+    n env create "$name" --worktree "$repo:$branch" --ports || die "n env create failed (attempt $((attempts+1)))"
     [ -d "$(wt_dir "$branch")" ] || log "warning: expected worktree dir not found: $(wt_dir "$branch")"
     # Record the env as soon as it exists, so a failure in any later step
     # leaves an env that `destroy` can find.
@@ -97,6 +108,28 @@ case "$cmd" in
       die "theme $repo is not built (no style.css) (attempt $((attempts+1)))"
     fi
     n setup --env "$name" --yes "$@" || die "n setup failed (attempt $((attempts+1)))"
+    url="$(n env list --porcelain 2>/dev/null | awk -F'\t' -v n="$name" '$1 == n {print $3; exit}')"
+    [ -n "$url" ] || die "n env list gives env $name no URL (attempt $((attempts+1)))"
+    "$LEDGER" set "$run_id" '.env.url = $u' --arg u "$url"
+    # n setup activates only its default plugins, which would leave the run's
+    # own plugin inactive and its bug unreachable.
+    if [ -d "$(wt_dir "$branch")/plugins/$repo" ]; then
+      wp_in "$name" plugin activate "$repo" >/dev/null 2>&1 || true
+      wp_in "$name" plugin is-active "$repo" >/dev/null 2>&1 \
+        || die "plugin $repo is not active in env $name after activating it (attempt $((attempts+1)))"
+    fi
+    # A request to the URL must land in this env's own access log. Without
+    # this check a request answered by another site reads as the env's.
+    token="$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+    access_log="$WORKSPACE_ROOT/logs/env-$name/apache2/other_vhosts_access.log"
+    reached=""
+    for _ in 1 2 3 4 5; do
+      curl -sk --max-time 20 -o /dev/null "${url%/}/?autofix-probe=$token" || true
+      if [ -f "$access_log" ] && grep -q "autofix-probe=$token" "$access_log"; then reached=1; break; fi
+      sleep "${AUTOFIX_PROBE_WAIT:-1}"
+    done
+    [ -n "$reached" ] || die "requests to $url do not reach env $name: the probe is not in $access_log, so another site is answering (attempt $((attempts+1)))"
+    "$LEDGER" history "$run_id" reproduce env-reachable "$url"
     # Env up gives the worktree's unit a runtime-only vendor/, so the suite's
     # PHPUnit run would stop on a missing bootstrap. Install the dev
     # dependencies, judged by the same check `n test-php` refuses on, from the
@@ -110,6 +143,28 @@ case "$cmd" in
     done
     "$LEDGER" history "$run_id" reproduce env-created "$name"
     echo "$name" ;;
+  tester)
+    # tester <run_id> [<login>] — an administrator account for a fresh tester,
+    # with a new password checked before it is handed on. The password goes to
+    # <run-dir>/tester.env (owner-only), never to stdout.
+    login="${1:-tester}"
+    name="$("$LEDGER" get "$run_id" '.env.name // empty')"
+    [ -n "$name" ] || die "no env recorded for $run_id"
+    url="$("$LEDGER" get "$run_id" '.env.url // empty')"
+    pass="$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
+    if wp_in "$name" user get "$login" --field=ID >/dev/null 2>&1; then
+      wp_in "$name" user update "$login" "--user_pass=$pass" --role=administrator >/dev/null \
+        || die "could not reset the password of $login in env $name"
+    else
+      wp_in "$name" user create "$login" "$login@example.com" --role=administrator "--user_pass=$pass" >/dev/null \
+        || die "could not create $login in env $name"
+    fi
+    wp_in "$name" user check-password "$login" "$pass" >/dev/null 2>&1 \
+      || die "wp user check-password rejects the new password for $login in env $name"
+    out="$RUNS_DIR/$run_id/tester.env"
+    (umask 077; printf 'LOGIN=%s\nPASSWORD=%s\nURL=%s\n' "$login" "$pass" "$url" > "$out")
+    chmod 600 "$out"
+    echo "tester $login is ready; credentials in $out" ;;
   destroy)
     waive="${1:-}"
     name="$("$LEDGER" get "$run_id" '.env.name // empty')"

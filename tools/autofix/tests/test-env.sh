@@ -16,6 +16,7 @@ REAL_GIT="$(command -v git)"; export REAL_GIT
 export PATH="$STUB:$PATH"
 cat > "$STUB/n" <<'EOF'
 #!/bin/bash
+. "$(dirname "$0")/n-env-list.sh"
 echo "n $*" >> "${N_LOG:?}"
 case "$1 $2" in
   # N_MKTHEME makes `env create` leave a theme worktree behind, bare or built,
@@ -29,11 +30,54 @@ case "$1 $2" in
   "env up")
     [ -n "${N_UP_OUT:-}" ] && printf '%s\n' "$N_UP_OUT"
     [ -n "${N_EXIT_UP:-}" ] && exit "$N_EXIT_UP" ;;
+  "env list") n_env_list ;;
 esac
 exit "${N_EXIT:-0}"
 EOF
+# Every n stub below answers `env list --porcelain` the way a ports-mode env
+# lists itself, from the names `env create` was called with.
+cat > "$STUB/n-env-list.sh" <<'EOF'
+n_env_list() {
+  local name
+  for name in $(grep -o 'env create [^ ]*' "${N_LOG:?}" | awk '{print $3}'); do
+    [ -n "${N_NO_URL:-}" ] && url="" || url="https://$name.test:10042/"
+    printf '%s\trunning\t%s\t-\tshared\n' "$name" "$url"
+  done
+}
+EOF
 chmod +x "$STUB/n"
 export N_LOG="$STUB/n.log"; : > "$N_LOG"
+
+# The probe request lands in the env's access log, which the workspace mounts at
+# logs/env-<name>/apache2/. CURL_MISS stands for a request answered by another
+# site: nothing reaches the env's log.
+cat > "$STUB/curl" <<'EOF'
+#!/bin/bash
+echo "curl $*" >> "${CURL_LOG:?}"
+url="${*: -1}"; host="${url#https://}"; name="${host%%.test*}"
+[ -n "${CURL_MISS:-}" ] && exit 0
+d="$AUTOFIX_WORKSPACE_ROOT/logs/env-$name/apache2"; mkdir -p "$d"
+printf '%s:443 127.0.0.1 - - [x] "GET /%s HTTP/1.1" 200 1\n' "$host" "${url#*.test*/}" >> "$d/other_vhosts_access.log"
+exit 0
+EOF
+chmod +x "$STUB/curl"
+export CURL_LOG="$STUB/curl.log"; : > "$CURL_LOG"
+# docker exec runs WP-CLI in the env's container. DOCKER_INACTIVE makes the
+# plugin read as inactive after activation; DOCKER_BADPASS makes a password
+# check fail.
+cat > "$STUB/docker" <<'EOF'
+#!/bin/bash
+echo "docker $*" >> "${DOCKER_LOG:?}"
+case "$*" in
+  *"plugin is-active"*) [ -n "${DOCKER_INACTIVE:-}" ] && exit 1; exit 0 ;;
+  *"check-password"*) [ -n "${DOCKER_BADPASS:-}" ] && exit 1; exit 0 ;;
+  *"user get"*) [ -n "${DOCKER_USER_EXISTS:-}" ] && { echo 7; exit 0; }; exit 1 ;;
+esac
+exit 0
+EOF
+chmod +x "$STUB/docker"
+export DOCKER_LOG="$STUB/docker.log"; : > "$DOCKER_LOG"
+export AUTOFIX_PROBE_WAIT=0
 
 # Base-ref discipline stub: `env.sh create` now fetches origin/main and
 # pre-creates the run branch from it (see the fork-trunk leak guard, PR #723
@@ -89,7 +133,7 @@ bash "$L" set run-dup '.decisions += [{key:"branch_stem", value:"nppm-2996"}]'
 : > "$N_LOG"
 bash "$E" create run-dup newspack-multibranded-site >/dev/null 2>&1
 # Anchored at the line end, so a longer stem that merely starts the same way fails.
-assert_eq 1 "$(grep -c -- '--worktree newspack-multibranded-site:nppm-2996-dup$' "$N_LOG")" "duplicate branch_stem: the latest decision names the branch"
+assert_eq 1 "$(grep -cE -- '--worktree newspack-multibranded-site:nppm-2996-dup( |$)' "$N_LOG")" "duplicate branch_stem: the latest decision names the branch"
 assert_eq "" "$(grep old-title-slug "$N_LOG" || true)" "duplicate branch_stem: the superseded stem is not used"
 
 # Provisioning builds the run's unit in the env before n setup, through
@@ -158,6 +202,71 @@ setup_run run-tb NPPM-3013 nppm-3013-tb
 : > "$N_LOG"; N_MKTHEME=built bash "$E" create run-tb newspack-theme >/dev/null 2>&1; rc=$?
 assert_eq 0 "$rc" "a built theme provisions"
 assert_contains "$(cat "$N_LOG")" "setup --env autofix-nppm-3013-" "and reaches n setup"
+
+# Under Colima every 127.0.0.N:443 reaches whichever container holds
+# 127.0.0.1:443, so a per-IP env answers with another site. Create makes the
+# env in ports mode and records the URL `n env list` gives it.
+setup_run run-pm NPPM-3020 nppm-3020-pm
+PM="$AUTOFIX_WORKSPACE_ROOT/worktrees/nppm-3020-pm-pm/plugins/newspack-story-budget"; mkdir -p "$PM"
+: > "$N_LOG"; : > "$DOCKER_LOG"; : > "$CURL_LOG"
+bash "$E" create run-pm newspack-story-budget >/dev/null 2>&1; rc=$?
+assert_eq 0 "$rc" "a plugin run provisions"
+assert_contains "$(grep 'env create autofix-nppm-3020' "$N_LOG")" "--ports" "create makes the env in ports mode"
+assert_eq "https://autofix-nppm-3020-pm.test:10042/" "$(bash "$L" get run-pm '.env.url')" "and records its URL from n env list"
+# n setup activates only its default plugins, so the run's own plugin would be
+# left inactive.
+assert_contains "$(cat "$DOCKER_LOG")" "exec newspack_env_autofix_nppm_3020_pm" "the plugin is activated in the env's container"
+assert_contains "$(cat "$DOCKER_LOG")" "plugin activate newspack-story-budget" "the run's plugin is activated"
+assert_contains "$(cat "$DOCKER_LOG")" "plugin is-active newspack-story-budget" "and checked"
+probe="$(grep -o 'autofix-probe=[A-Za-z0-9]*' "$CURL_LOG" | head -1)"
+assert_contains "$probe" "autofix-probe=" "a probe request goes to the env's URL"
+assert_contains "$(cat "$CURL_LOG")" "https://autofix-nppm-3020-pm.test:10042/" "at the recorded URL"
+assert_contains "$(bash "$L" get run-pm '[.stage_history[]? | .outcome] | join(" ")')" "env-reachable" "and the ledger records that it reached the env"
+
+setup_run run-pi NPPM-3021 nppm-3021-pi
+mkdir -p "$AUTOFIX_WORKSPACE_ROOT/worktrees/nppm-3021-pi-pi/plugins/newspack-story-budget"
+out="$(DOCKER_INACTIVE=1 bash "$E" create run-pi newspack-story-budget 2>&1)"; rc=$?
+assert_eq 1 "$rc" "a plugin that stays inactive fails the create"
+assert_contains "$out" "newspack-story-budget is not active" "and says so"
+
+setup_run run-np NPPM-3022 nppm-3022-np
+: > "$DOCKER_LOG"
+bash "$E" create run-np newspack-theme-x >/dev/null 2>&1
+assert_eq "" "$(grep 'plugin activate' "$DOCKER_LOG" || true)" "a unit that is not a plugin is not activated"
+
+setup_run run-pr NPPM-3023 nppm-3023-pr
+out="$(CURL_MISS=1 bash "$E" create run-pr newspack-popups 2>&1)"; rc=$?
+assert_eq 1 "$rc" "a probe that never reaches the env's access log fails the create"
+assert_contains "$out" "do not reach env autofix-nppm-3023-pr" "and names the env"
+assert_eq true "$(bash "$L" get run-pr '.env != null')" "with the env recorded, so a destroy can find it"
+
+setup_run run-nu NPPM-3024 nppm-3024-nu
+out="$(N_NO_URL=1 bash "$E" create run-nu newspack-popups 2>&1)"; rc=$?
+assert_eq 1 "$rc" "an env with no URL in n env list fails the create"
+assert_contains "$out" "no URL" "and says so"
+
+# The tester's account: the password reaches WP-CLI as an argument, never a
+# pipe (a `docker exec` without -i drops piped input), and is checked before
+# it is handed on. It goes to a file in the run dir, never to stdout.
+RD="$AUTOFIX_ROOT/runs/run-pm"
+: > "$DOCKER_LOG"
+out="$(bash "$E" tester run-pm 2>&1)"; rc=$?
+assert_eq 0 "$rc" "tester creates an account"
+assert_contains "$(cat "$DOCKER_LOG")" "user create tester" "with WP-CLI's user create"
+assert_contains "$(cat "$DOCKER_LOG")" "--role=administrator" "as an administrator"
+assert_contains "$(cat "$DOCKER_LOG")" "check-password tester" "and checks the password"
+pw="$(grep '^PASSWORD=' "$RD/tester.env" | cut -d= -f2)"
+assert_eq true "$([ ${#pw} -ge 16 ] && echo true || echo false)" "the password is written to the run dir"
+assert_eq "https://autofix-nppm-3020-pm.test:10042/" "$(grep '^URL=' "$RD/tester.env" | cut -d= -f2)" "with the site URL"
+assert_eq 600 "$(stat -f %Lp "$RD/tester.env" 2>/dev/null || stat -c %a "$RD/tester.env")" "readable by the owner only"
+case "$out" in *"$pw"*) echo "FAIL  the password stays off stdout"; FAILURES=$((FAILURES+1)) ;; *) echo "ok    the password stays off stdout" ;; esac
+assert_contains "$out" "$RD/tester.env" "stdout names the file instead"
+: > "$DOCKER_LOG"
+DOCKER_USER_EXISTS=1 bash "$E" tester run-pm >/dev/null 2>&1
+assert_contains "$(cat "$DOCKER_LOG")" "user update tester" "an existing tester gets a new password"
+out="$(DOCKER_BADPASS=1 bash "$E" tester run-pm 2>&1)"; rc=$?
+assert_eq 1 "$rc" "a password that fails its check fails the command"
+assert_contains "$out" "check-password" "and says which check failed"
 
 # failure path: N_EXIT=1 twice more → third create attempt dies at cap
 export N_EXIT=1
@@ -278,7 +387,9 @@ unset AUTOFIX_PROFILES
 # `n composer` resolves its project from the cwd, so it runs from that unit.
 cat > "$STUB/n" <<'EOF'
 #!/bin/bash
+. "$(dirname "$0")/n-env-list.sh"
 echo "n $*" >> "${N_LOG:?}"
+[ "$1 $2" = "env list" ] && n_env_list
 [ "$1" = composer ] && echo "$PWD" >> "${N_CWD_LOG:?}"
 exit "${N_EXIT:-0}"
 EOF
@@ -327,7 +438,9 @@ S="$AUTOFIX_WORKSPACE_ROOT/worktrees/nppm-3004-x-cms/themes/my-theme"; mkdir -p 
 : > "$S/style.css"
 cat > "$STUB/n" <<'EOF'
 #!/bin/bash
+. "$(dirname "$0")/n-env-list.sh"
 echo "n $*" >> "${N_LOG:?}"
+[ "$1 $2" = "env list" ] && n_env_list
 [ "$1" = composer ] && exit 3
 exit 0
 EOF
