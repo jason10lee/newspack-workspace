@@ -108,7 +108,10 @@ case "$cmd" in
       die "theme $repo is not built (no style.css) (attempt $((attempts+1)))"
     fi
     n setup --env "$name" --yes "$@" || die "n setup failed (attempt $((attempts+1)))"
-    url="$(n env list --porcelain 2>/dev/null | awk -F'\t' -v n="$name" '$1 == n {print $3; exit}')"
+    # awk reads the whole listing: exiting at the match would leave `n` writing
+    # later envs' rows into a closed pipe, and its SIGPIPE status, under
+    # pipefail, would abort create here.
+    url="$(n env list --porcelain 2>/dev/null | awk -F'\t' -v n="$name" '$1 == n && u == "" {u = $3} END {print u}')"
     [ -n "$url" ] || die "n env list gives env $name no URL (attempt $((attempts+1)))"
     "$LEDGER" set "$run_id" '.env.url = $u' --arg u "$url"
     # n setup activates only its default plugins, which would leave the run's

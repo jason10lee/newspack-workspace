@@ -43,6 +43,11 @@ n_env_list() {
     [ -n "${N_NO_URL:-}" ] && url="" || url="https://$name.test:10042/"
     printf '%s\trunning\t%s\t-\tshared\n' "$name" "$url"
   done
+  # A later env's row, written after a pause as the real listing does after a
+  # per-env docker inspect: a reader that stops at its match has closed the
+  # pipe by then.
+  sleep 0.2
+  printf 'zz-other-env\trunning\thttps://zz-other-env.test:10043/\t-\tshared\n'
 }
 EOF
 chmod +x "$STUB/n"
