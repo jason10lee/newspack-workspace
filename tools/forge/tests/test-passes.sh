@@ -43,7 +43,12 @@ fp forge-p summary --declined "a quote, not our prose" >/dev/null
 assert_eq 0 $? "a pass may decline everything"
 
 out="$(fps forge-p)"; rc=$?
-assert_eq 0 "$rc" "passes succeeds when every body's last pass saw its text"
+# A pass is recorded before its findings are applied, so a last pass that
+# applied findings still matching the text means the edit came first and was
+# stamped as read. No pass has read that text, so it does not count.
+assert_eq 3 "$rc" "passes fails when a body's last pass applied findings to text no pass has read"
+assert_contains "$out" "body: its last pass applied findings" "and says which"
+assert_contains "$out" "summary: covered by its last pass" "while a pass that only declined still covers its body"
 assert_contains "$out" "cut a closing line that restated the opening" "and lists what was applied"
 assert_contains "$out" "kept 'we' — it names the team, not the agent" "and what was declined"
 assert_contains "$out" "a quote, not our prose" "even for a body whose findings were all declined"
