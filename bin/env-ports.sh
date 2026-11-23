@@ -42,13 +42,25 @@ env_used_slots() {
         }' | sort -nu
 }
 
-# Smallest free slot given the used slots (any whitespace-separated list).
+# Slots never handed out, because their ports-mode port is one Chromium (and so
+# Chrome and Playwright) refuses to open: slot 80 is port 10080, on Chromium's
+# restricted-ports list (Playwright fails with net::ERR_UNSAFE_PORT). Add any
+# other slot whose port turns out to be restricted. Per-IP mode shares the slot
+# space, so it skips these slots too; one slot costs one of 253.
+ENV_BROWSER_BLOCKED_SLOTS=" 80 "
+
+env_slot_browser_blocked() {
+    [[ "$ENV_BROWSER_BLOCKED_SLOTS" == *" $1 "* ]]
+}
+
+# Smallest free slot given the used slots (any whitespace-separated list),
+# skipping the browser-blocked ones.
 env_next_slot() {
     local used n=2
     # Unquoted on purpose: collapses newlines and runs of spaces to one space.
     # shellcheck disable=SC2086
     used=" $(echo $1) "
-    while [[ "$used" == *" $n "* ]]; do
+    while [[ "$used" == *" $n "* ]] || env_slot_browser_blocked "$n"; do
         n=$((n + 1))
     done
     if [[ "$n" -gt 254 ]]; then

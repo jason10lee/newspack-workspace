@@ -36,6 +36,9 @@ ok "next slot on empty workspace" "$(env_next_slot "")" "2"
 mkdir -p "$FIX/empty"
 ok "main stack's 127.0.0.1 ports are not slots" "$(env_used_slots "$FIX/empty" "127.0.0.1:80->80/tcp, 127.0.0.1:443->443/tcp")" ""
 ok "slot space exhausted fails" "$(env_next_slot "$(seq 2 254 | tr '\n' ' ')" 2>/dev/null; echo "rc=$?")" "rc=1"
+ok "next slot skips the browser-blocked slot 80 (port 10080)" "$(env_next_slot "$(seq 2 79 | tr '\n' ' ')")" "81"
+ok "slot space exhausted without slot 80 still fails" "$(env_next_slot "$(seq 2 254 | grep -vx 80 | tr '\n' ' ')" 2>/dev/null; echo "rc=$?")" "rc=1"
+ok "slot 80 is browser-blocked" "$(env_slot_browser_blocked 80 && echo yes || echo no)" "yes"
 
 # --- env_https_port_for / env_site_url -------------------------------------
 ok "port read from ports-mode compose" "$(env_https_port_for "$FIX/docker-compose.env-b.yml")" "10003"

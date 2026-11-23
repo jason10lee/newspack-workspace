@@ -835,7 +835,9 @@ MIGRATE
                 echo "Error: $env_name is a multisite install, and WordPress multisite does not support a port in the site URL. --ports cannot convert it." >&2
                 exit 1
             fi
-            if [[ "$ip" =~ ^127\.0\.0\.([0-9]+)$ && "${BASH_REMATCH[1]}" -ge 2 ]]; then
+            # A per-IP env on a browser-blocked slot gets a new slot instead of
+            # keeping its own, which would land it on a port browsers refuse.
+            if [[ "$ip" =~ ^127\.0\.0\.([0-9]+)$ && "${BASH_REMATCH[1]}" -ge 2 ]] && ! env_slot_browser_blocked "${BASH_REMATCH[1]}"; then
                 slot="${BASH_REMATCH[1]}"
             else
                 slot=$(next_env_slot) || exit 1
