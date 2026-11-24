@@ -201,14 +201,16 @@ PHPUnit run would stop on a missing bootstrap. Provisioning attempts are capped
 (`AUTOFIX_MAX_ATTEMPTS`, default 3); exhaustion sets `terminal: escalated`
 and dies rather than proceeding on a half-built env.
 
-**Base-ref discipline**: before invoking `n env create`, `env.sh` fetches
-`origin/main` into the workspace repo and pre-creates the run branch from it
-(`git branch <branch> origin/main`) if it doesn't already exist. Run branches
-are always cut from freshly fetched upstream `origin/main` — **never** from
-this machine's local trunk `main`, which on this machine is a fork-trunk
-aggregate (local tooling/env enhancements merged onto upstream `main`, per
-`CLAUDE.local.md`) and must never leak into an upstream PR diff. This is what
-the Stage 6 PR-scope guard below verifies before every push.
+**Base-ref discipline**: before invoking `n env create`, `env.sh` fetches the
+run's base, as the run's profile names it (`.base.ref` and `.base.fetch` in
+`tools/autofix/profiles.json`), and pre-creates the run branch from it if it
+doesn't already exist. For a product profile such as `newspack-workspace`, the
+base is freshly fetched upstream `origin/main`, **never** this machine's local
+trunk `main`: that is a fork-trunk aggregate (local tooling/env enhancements
+merged onto upstream `main`, per `CLAUDE.local.md`) and must never leak into an
+upstream PR diff. Only the tooling profile, whose changes belong on that trunk,
+takes local `main` as its base. This is what the Stage 6 PR-scope guard below
+verifies before every push.
 
 If `origin/main` can't be resolved at all (fetch fails and no cached ref
 exists), `env.sh create` dies rather than silently falling back to whatever
