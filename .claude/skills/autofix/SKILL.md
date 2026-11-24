@@ -164,7 +164,7 @@ for that reset:
 `docker exec <container> cat /var/www/html/wp-config.php > <run-dir>/pristine-wp-config.php`
 (`<container>` is `newspack_env_<env name>` with dashes turned to underscores).
 
-Wraps `n env create <name> --worktree <repo>:<branch>`, then
+Wraps `n env create <name> --worktree <repo>:<branch> --ports`, then
 `n env up <name> --build-worktrees`, then `n setup --env <name> --yes <setup
 flags>`, where `<branch>` is `<branch_stem>-<4hex>` (the `branch_stem`
 decision you recorded in Stage 1, which itself came from Linear's
@@ -186,7 +186,14 @@ root checkout or rebase to get past it, because the root checkout is shared by
 every env and the host. Any other build failure is an ordinary provisioning
 failure.
 For a theme run, `create` also stops before `n setup` when the theme has no
-`style.css`. The env is recorded in the ledger right after `n env create`, so
+`style.css`. After `n setup`, `create` records the env's URL as `.env.url`
+(from `n env list`; ports mode gives it a port, such as
+`https://<name>.test:10042/`, because under Colima a per-IP env is answered by
+the main site). Use that URL for every request to the site, never one built
+from the env name. It activates the affected plugin, which `n setup` leaves
+inactive, and checks it is active. It then sends a probe request to the URL and
+dies unless the probe reaches the env's own access log: a request another site
+answers would otherwise read as the env's. The env is recorded in the ledger right after `n env create`, so
 `env.sh destroy` can find it whichever later step fails. `create` then runs `n composer install` in the
 affected unit when the unit has a `composer.json` and no dev dependencies
 installed, because env up provisions a runtime-only `vendor/` and the suite's
@@ -578,13 +585,17 @@ technique does, run step 6, and only then start the pair from step 1.
    database only, so also put back the pristine `wp-config.php` Stage 2 kept,
    which drops any constant the repro or an earlier tester added
    (`docker exec -i <container> sh -c "cat > /var/www/html/wp-config.php" < <run-dir>/pristine-wp-config.php`),
-   then create an admin user for the tester, since the site's own admin
-   password lives in the workspace `.env`. Finish with
+   then run `tools/autofix/bin/env.sh tester <RUN_ID>`, since the site's own
+   admin password lives in the workspace `.env`. It creates an administrator
+   named `tester` (or resets its password), checks the password with
+   `wp user check-password`, and writes the login, password and site URL to
+   `<run-dir>/tester.env`. Read the credentials from that file; it never
+   prints the password. Finish with
    `docker exec <container> sh -c "cd /var/www/html && wp cache flush --allow-root"`:
    Batcache otherwise serves logged-out views from before the reset.
-4. **Test.** Dispatch a subagent with the "How to test" section, the site URL,
-   the tester's login, the Mailpit inbox at `http://localhost:8025` for any
-   email a step sends, and the route a reviewer with a local site has for
+4. **Test.** Dispatch a subagent with the "How to test" section, the site URL
+   (`.env.url`), the tester's login and password from `tester.env`, the
+   Mailpit inbox at `http://localhost:8025` for any email a step sends, and the route a reviewer with a local site has for
    WP-CLI and `wp-config.php`:
    `docker exec <container> sh -c "cd /var/www/html && <command>"`. Nothing
    else: not the issue, the diff, the triage brief or the rest of the body.

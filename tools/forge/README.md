@@ -55,8 +55,11 @@ The dispatcher session runs these from the root checkout, following the
   found nothing. Each row keeps the delivery it belongs to and the digest of
   the text the pass read.
 - `forge passes <run>` lists the current delivery's passes body by body and
-  exits 3 when a body has no pass or changed after its last one. Publish step 3
-  reports from it, so the report does not depend on the dispatcher's memory.
+  exits 3 when a body has no pass, changed after its last one, or its last pass
+  applied findings. A pass is recorded before its findings are applied, so an
+  applied pass still matching the text was stamped after the edit and read
+  none of it. Publish step 3 reports from it, so the report does not depend on
+  the dispatcher's memory.
 
 ## Run sessions
 

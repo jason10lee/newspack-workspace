@@ -546,7 +546,7 @@ cmd_pass() { # rid role (--applied TEXT | --declined TEXT)... | --none
 # no longer matches its prepare record, when it has no pass, or when it no
 # longer holds the text its last pass read.
 cmd_passes() { # rid
-  local rid="${1:?usage: forge passes <run id>}" at role path sha last rc=0
+  local rid="${1:?usage: forge passes <run id>}" at role path sha last applied rc=0
   require_forge_run "$rid"
   at="$(bash "$FORGE_LEDGER" get "$rid" '.delivery.at // ""')"
   while IFS="$(printf '\t')" read -r role path sha; do
@@ -559,12 +559,19 @@ cmd_passes() { # rid
         (.value.declined[] | "    declined: \(.)")' > "$RUNS_DIR/$rid/.passes"
     last="$(ledger_jq "$rid" --arg r "$role" --arg d "$at" \
       '[(.humanize_passes // [])[] | select(.role == $r and .delivery_at == $d)] | last | .sha256 // ""')"
+    applied="$(ledger_jq "$rid" --arg r "$role" --arg d "$at" \
+      '[(.humanize_passes // [])[] | select(.role == $r and .delivery_at == $d)] | last | (.applied // []) | length')"
     if [ ! -f "$path" ] || [ "$(secure_digest "$path")" != "$sha" ]; then
       echo "$role: changed since pr.sh prepare"; rc=3
     elif [ -z "$last" ]; then
       echo "$role: no pass"; rc=3
     elif [ ! -f "$path" ] || [ "$(secure_digest "$path")" != "$last" ]; then
       echo "$role: changed since its last pass"; rc=3
+    elif [ "${applied:-0}" -gt 0 ]; then
+      # A pass is recorded before its findings are applied. One that applied
+      # findings yet matches the text was recorded after the edit, so the text
+      # it is stamped with is text no pass has read.
+      echo "$role: its last pass applied findings, so no pass has read its current text; run another"; rc=3
     else
       echo "$role: covered by its last pass"
     fi
