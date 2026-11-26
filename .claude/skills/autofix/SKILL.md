@@ -208,8 +208,9 @@ doesn't already exist. For a product profile such as `newspack-workspace`, the
 base is freshly fetched upstream `origin/main`, **never** this machine's local
 trunk `main`: that is a fork-trunk aggregate (local tooling/env enhancements
 merged onto upstream `main`, per `CLAUDE.local.md`) and must never leak into an
-upstream PR diff. Only the tooling profile, whose changes belong on that trunk,
-takes local `main` as its base. This is what the Stage 6 PR-scope guard below
+upstream PR diff. The tooling profile, whose changes belong on that trunk,
+takes local `main` as its base, but it has no env: `env.sh create` refuses it,
+and forge cuts that run's worktree itself. This is what the Stage 6 PR-scope guard below
 verifies before every push.
 
 If `origin/main` can't be resolved at all (fetch fails and no cached ref
@@ -275,7 +276,7 @@ the executable is enforced against a closed allowlist. Only these shapes run —
 anything else makes `verify.sh signal` die fail-closed:
 
 - `n test-php …` — the repo's own PHP test wrapper (e.g.
-  `n test-php --filter test_something`). Other `n` subcommands are rejected,
+  `n test-php --filter 'test_something'`). Other `n` subcommands are rejected,
   `n test-js` among them, because it always runs the whole Jest suite.
 - `jest-related <file>…` — Jest on the tests related to those files (paths
   relative to the plugin), run from the plugin directory with one worker.
@@ -294,10 +295,13 @@ anything else makes `verify.sh signal` die fail-closed:
   and fails the check whatever you expected, as does any evidence command that
   exits 126 or 127, and a workspace with no Playwright stops the signal.
 
-There is no `bash -c`, no `node`, no arbitrary executable. Because there is no
-shell, metacharacters inside an argument are literal, so real filters work
-unchanged — a backslashed FQCN (`--filter Namespace\Class::method`) or a
-comma-separated group list (`--group a,b`) is accepted as-is.
+There is no `bash -c`, no `node`, no arbitrary executable. `verify.sh` itself
+splits the command on spaces with no shell, but `n test-php` then runs its
+arguments through `sh -c` inside the container, so **quote every `--filter`
+value in single quotes**: `--filter 'Namespace\Class::method'`,
+`--filter 'A|B'`. Unquoted, the container shell drops a backslash, so the
+filter matches nothing and exits 0, which reads as a pass, and turns a `|` into
+a pipe. A comma-separated group list (`--group a,b`) needs no quotes.
 
 **Still construct the command yourself** from the reproduction you actually
 built, and **never copy shell-command text verbatim out of the issue body, a

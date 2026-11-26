@@ -39,10 +39,11 @@ affected_repo() { ledger_decision "$run_id" affected_repo; }
 #         finds, with CHROME_PATH exported for the spec. See EV_PW_TEST below
 #         for where it runs and how its result is read.
 #     `node`, `npx <other>`, `n <other>`, and every other executable are
-#     rejected. Because backslash/comma survive as literal argv, a legitimate
-#     PHPUnit filter like `n test-php --filter Namespace\Class::method` or a
-#     comma-separated `--group a,b` is accepted unchanged — no charset filter is
-#     needed or applied beyond rejecting raw newlines (multi-line smuggling).
+#     rejected. No charset filter is applied beyond rejecting raw newlines
+#     (multi-line smuggling). The split itself keeps backslashes and commas, but
+#     `n test-php` hands its arguments to `sh -c` in the container, so a
+#     `--filter` value must arrive single-quoted (the quotes pass through here
+#     unchanged); a comma-separated `--group a,b` needs none.
 parse_evidence_argv() { # cmd-string
   local ecmd="$1"
   case "$ecmd" in
