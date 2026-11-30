@@ -43,7 +43,8 @@ affected_repo() { ledger_decision "$run_id" affected_repo; }
 #     (multi-line smuggling). The split itself keeps backslashes and commas, but
 #     `n test-php` hands its arguments to `sh -c` in the container, so a
 #     `--filter` value must arrive single-quoted (the quotes pass through here
-#     unchanged); a comma-separated `--group a,b` needs none.
+#     unchanged), and without a namespace: PHPUnit reads it as a regex.
+#     A comma-separated `--group a,b` needs no quotes.
 parse_evidence_argv() { # cmd-string
   local ecmd="$1"
   case "$ecmd" in

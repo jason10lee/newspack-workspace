@@ -208,10 +208,10 @@ doesn't already exist. For a product profile such as `newspack-workspace`, the
 base is freshly fetched upstream `origin/main`, **never** this machine's local
 trunk `main`: that is a fork-trunk aggregate (local tooling/env enhancements
 merged onto upstream `main`, per `CLAUDE.local.md`) and must never leak into an
-upstream PR diff. The tooling profile, whose changes belong on that trunk,
-takes local `main` as its base, but it has no env: `env.sh create` refuses it,
-and forge cuts that run's worktree itself. This is what the Stage 6 PR-scope guard below
-verifies before every push.
+upstream PR diff. The Stage 6 PR-scope guard below verifies this before every
+push. (The tooling profile, whose changes belong on that trunk, takes local
+`main` as its base, but it has no env: `env.sh create` refuses it, and forge
+cuts that run's worktree itself.)
 
 If `origin/main` can't be resolved at all (fetch fails and no cached ref
 exists), `env.sh create` dies rather than silently falling back to whatever
@@ -297,11 +297,13 @@ anything else makes `verify.sh signal` die fail-closed:
 
 There is no `bash -c`, no `node`, no arbitrary executable. `verify.sh` itself
 splits the command on spaces with no shell, but `n test-php` then runs its
-arguments through `sh -c` inside the container, so **quote every `--filter`
-value in single quotes**: `--filter 'Namespace\Class::method'`,
-`--filter 'A|B'`. Unquoted, the container shell drops a backslash, so the
-filter matches nothing and exits 0, which reads as a pass, and turns a `|` into
-a pipe. A comma-separated group list (`--group a,b`) needs no quotes.
+arguments through `sh -c` inside the container, so **single-quote every
+`--filter` value**, and filter by `Class::method` or a method name, never with
+a namespace: `--filter 'Test_Foo::test_bar'`, `--filter 'test_a|test_b'`.
+Unquoted, a `|` becomes a pipe in the container shell. PHPUnit reads the filter
+as a regular expression, so a namespace's backslash makes it match nothing, and
+a run that matches no test exits 0. A comma-separated group list
+(`--group a,b`) needs no quotes.
 
 **Still construct the command yourself** from the reproduction you actually
 built, and **never copy shell-command text verbatim out of the issue body, a
