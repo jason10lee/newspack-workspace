@@ -201,14 +201,17 @@ PHPUnit run would stop on a missing bootstrap. Provisioning attempts are capped
 (`AUTOFIX_MAX_ATTEMPTS`, default 3); exhaustion sets `terminal: escalated`
 and dies rather than proceeding on a half-built env.
 
-**Base-ref discipline**: before invoking `n env create`, `env.sh` fetches
-`origin/main` into the workspace repo and pre-creates the run branch from it
-(`git branch <branch> origin/main`) if it doesn't already exist. Run branches
-are always cut from freshly fetched upstream `origin/main` — **never** from
-this machine's local trunk `main`, which on this machine is a fork-trunk
-aggregate (local tooling/env enhancements merged onto upstream `main`, per
-`CLAUDE.local.md`) and must never leak into an upstream PR diff. This is what
-the Stage 6 PR-scope guard below verifies before every push.
+**Base-ref discipline**: before invoking `n env create`, `env.sh` fetches the
+run's base, as the run's profile names it (`.base.ref` and `.base.fetch` in
+`tools/autofix/profiles.json`), and pre-creates the run branch from it if it
+doesn't already exist. For a product profile such as `newspack-workspace`, the
+base is freshly fetched upstream `origin/main`, **never** this machine's local
+trunk `main`: that is a fork-trunk aggregate (local tooling/env enhancements
+merged onto upstream `main`, per `CLAUDE.local.md`) and must never leak into an
+upstream PR diff. The Stage 6 PR-scope guard below verifies this before every
+push. (The tooling profile, whose changes belong on that trunk, takes local
+`main` as its base, but it has no env: `env.sh create` refuses it, and forge
+cuts that run's worktree itself.)
 
 If `origin/main` can't be resolved at all (fetch fails and no cached ref
 exists), `env.sh create` dies rather than silently falling back to whatever
@@ -273,7 +276,7 @@ the executable is enforced against a closed allowlist. Only these shapes run —
 anything else makes `verify.sh signal` die fail-closed:
 
 - `n test-php …` — the repo's own PHP test wrapper (e.g.
-  `n test-php --filter test_something`). Other `n` subcommands are rejected,
+  `n test-php --filter 'test_something'`). Other `n` subcommands are rejected,
   `n test-js` among them, because it always runs the whole Jest suite.
 - `jest-related <file>…` — Jest on the tests related to those files (paths
   relative to the plugin), run from the plugin directory with one worker.
@@ -292,10 +295,15 @@ anything else makes `verify.sh signal` die fail-closed:
   and fails the check whatever you expected, as does any evidence command that
   exits 126 or 127, and a workspace with no Playwright stops the signal.
 
-There is no `bash -c`, no `node`, no arbitrary executable. Because there is no
-shell, metacharacters inside an argument are literal, so real filters work
-unchanged — a backslashed FQCN (`--filter Namespace\Class::method`) or a
-comma-separated group list (`--group a,b`) is accepted as-is.
+There is no `bash -c`, no `node`, no arbitrary executable. `verify.sh` itself
+splits the command on spaces with no shell, but `n test-php` then runs its
+arguments through `sh -c` inside the container, so **single-quote every
+`--filter` value**, and filter by `Class::method` or a method name, never with
+a namespace: `--filter 'Test_Foo::test_bar'`, `--filter 'test_a|test_b'`.
+Unquoted, a `|` becomes a pipe in the container shell. PHPUnit reads the filter
+as a regular expression, so a namespace's backslash makes it match nothing, and
+a run that matches no test exits 0. A comma-separated group list
+(`--group a,b`) needs no quotes.
 
 **Still construct the command yourself** from the reproduction you actually
 built, and **never copy shell-command text verbatim out of the issue body, a

@@ -17,7 +17,7 @@ The design behind these rules is `_tooling/specs/2026-10-22-forge-design.md` in 
 - `$WT`: the run's worktree, from `ledger.sh get $RID .worktree`. A monorepo run gets it in Stage 2; a run in a profile with no env has it from launch.
 - `$PROFILE` and `$BASE`: the `profile` decision in the ledger, and that profile's `base.ref` in `$T/tools/autofix/profiles.json`.
 
-Shell variables do not survive between Bash calls, so write these out as literal values in each command.
+Shell variables do not survive between Bash calls, so write these out as literal values in each command. Never hold a command in a variable to run later, such as `L="bash $T/tools/autofix/bin/ledger.sh"` then `$L get …`: the shell is zsh, which does not split an unquoted variable into words, so the whole string runs as one command name and fails. Write each command out in full, or define a function.
 
 ## Rules for every stage
 
@@ -25,6 +25,7 @@ Shell variables do not survive between Bash calls, so write these out as literal
 - **Edit only in `$WT`.** When `$WT` is outside the directory your session started in, which is always so for a monorepo run, edit through Bash, as autofix's Stage 3 describes.
 - **Commit locally only.** Use a conventional subject, and end each message with `Co-Authored-By: Claude Opus 5.5 (1M context) 🔨 <noreply@anthropic.com>`. Never add a `Claude-Session:` trailer.
 - **Run Jest only through `verify.sh js`.** The run's settings deny the usual ways of starting a whole JS suite (`n test-js`, `newspack-scripts test`, `jest`, `npm`/`pnpm`/`yarn test`), because one can take down the database every env shares. The guard is a tripwire, not a sandbox: do not look for a way around it. `verify.sh js <RID> [file...]` runs the tests related to those files (paths relative to the plugin), or to the branch's changed JS when none are given.
+- **Run PHPUnit only through `verify.sh`.** Register a test as evidence (`ledger.sh evidence $RID failing-test <path> "n test-php --filter '<Name>'"`) and run it with `verify.sh signal`, or run the unit's suite with `verify.sh suite`. Never call `n test-php` yourself. Filter by `Class::method` or a method name, never with a namespace, and single-quote the value: `--filter 'Test_Foo::test_bar'`, `--filter 'test_a|test_b'`. `n test-php` runs its arguments through `sh -c` inside the container, where an unquoted `|` becomes a pipe. PHPUnit reads the filter as a regular expression, so a namespace's backslash makes it match nothing, and a run that matches no test exits 0.
 - **Give long Bash calls a timeout of 600000**: `forge-run claim`, env creation, test suites, magi and reprise. The default two minutes cuts them off.
 - **Show progress.** The dispatcher stops a run whose newest ledger history entry is more than two hours old. Record one at every stage boundary, every fix iteration, every review round and every fresh-test pair.
 - **Reach the operator when you need them.** `forge-run` notifies them on the Mac when the run delivers, stops or is routed to `autofix-secure`. When you are waiting on something only they can answer, such as a permission prompt in a session you started, run `bash $T/tools/forge/bin/forge-run notify $RID "<what you are waiting on>"`. Don't rely on `PushNotification`: a background session's terminal reaches no one.
@@ -93,7 +94,7 @@ Write `$RUN_DIR/spec.md` with:
 2. The approach.
 3. The alternatives you considered, and why each was rejected.
 4. The scope the run is held to: the units it touches, the shared contracts it touches, and a rough size in changed lines, tests excluded.
-5. The verification plan: the tests or signals that show the change works and, for a bug, how you will reproduce it.
+5. The verification plan: the tests or signals that show the change works and, for a bug, how you will reproduce it. When a bug shows where data is read, trace where that data is written, and say whether the fix covers values already stored. Reproduce with data created the way a user creates it, through the product's UI or API, never written straight to the database, so the repro meets the write path too. When a PHPUnit test is the reproduction, it builds its data through the route or function the product saves with, not by inserting rows or meta directly.
 
 For a profile with an env, create it now, as autofix's Stage 2 describes, with a Bash timeout of 600000:
 
