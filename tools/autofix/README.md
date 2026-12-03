@@ -13,14 +13,11 @@ gates). The full design is in the spec — see **Docs** below.
   skills are moving their Atomic API token to the same directory. Store the
   key from a terminal, not through an agent:
   `mkdir -p -m 700 ~/.config/newspack/secrets && chmod 700 ~/.config/newspack/secrets && (umask 077; read -rs t && printf '%s\n' "$t" > ~/.config/newspack/secrets/linear_api_key)`.
-  A `LINEAR_API_KEY` set in the environment takes precedence. Older setups
-  still work: a `LINEAR_API_KEY=lin_api_...` line in
-  `~/.config/newspack-test-credentials/env` (override with
-  `NEWSPACK_CREDENTIALS_DIR`) is read next; only that key is extracted, and the
-  file is never sourced as shell. The workspace root
-  `.env` still works as a last fallback, but avoid it: docker compose loads
-  `.env` into every container's environment, where code from any branch an
-  env runs can read it. Personal keys: linear.app → Settings → Security &
+  A `LINEAR_API_KEY` set in the environment takes precedence. Nothing else is
+  read: not `~/.config/newspack-test-credentials/env`, and not the workspace
+  root `.env`, which docker compose loads into every container's environment,
+  where code from any branch an env runs can read it. A key left in either
+  file is ignored, so move it. Personal keys: linear.app → Settings → Security &
   access → API keys. Required for any live Linear call; not required when
   `AUTOFIX_LINEAR_MOCK_DIR` is set (tests only — see below).
 - `gh auth status` — authenticated GitHub CLI with push access to this repo

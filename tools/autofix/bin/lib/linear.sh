@@ -19,24 +19,16 @@ linear_gql() { # opname query [variables-json]
     cat "$AUTOFIX_LINEAR_MOCK_DIR/$op.json" 2>/dev/null || { log "no mock fixture: $op"; return 1; }
     return 0
   fi
-  # The secrets directory holds one key per file, nothing else. The
-  # credentials file and the workspace .env stay as fallbacks for setups that
-  # have not moved the key; the credentials file comes before .env because
-  # docker compose loads .env into every container's environment, where any
-  # code a reviewed branch runs could read the key.
+  # The secrets directory holds one key per file, nothing else. The workspace
+  # .env is deliberately not read: docker compose loads it into every
+  # container's environment, where any code a reviewed branch runs could read
+  # the key. KEY=value credential files are not read either, so the key has one
+  # home on disk.
   local secret="${NEWSPACK_SECRETS_DIR:-${HOME:-}/.config/newspack/secrets}/linear_api_key"
   if [ -z "${LINEAR_API_KEY:-}" ] && [ -r "$secret" ]; then
     LINEAR_API_KEY="$(head -n 1 "$secret" | tr -d '[:space:]')" || LINEAR_API_KEY=""
   fi
-  local creds="${NEWSPACK_CREDENTIALS_DIR:-${HOME:-}/.config/newspack-test-credentials}/env" src
-  for src in "$creds" "$WORKSPACE_ROOT/.env"; do
-    [ -n "${LINEAR_API_KEY:-}" ] && break
-    # KEY=value lines with no shell quoting semantics: extract only this key.
-    # An unreadable file is skipped rather than left to abort a set -e caller.
-    [ -r "$src" ] || continue
-    LINEAR_API_KEY="$(sed -n 's/^LINEAR_API_KEY=//p' "$src" | tail -1)" || LINEAR_API_KEY=""
-  done
-  [ -n "${LINEAR_API_KEY:-}" ] || die "LINEAR_API_KEY not set (env, $secret, $creds, or workspace .env; not in mock mode)"
+  [ -n "${LINEAR_API_KEY:-}" ] || die "LINEAR_API_KEY not set (env or $secret; not in mock mode)"
   require curl; require jq
   local attempt=1 max="${AUTOFIX_MAX_ATTEMPTS:-3}" resp code body payload
   payload="$(jq -n --arg q "$q" --argjson v "$vars" '{query:$q, variables:$v}')"
